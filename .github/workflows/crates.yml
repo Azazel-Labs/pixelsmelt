@@ -1,0 +1,58 @@
+name: Publish to crates.io
+
+# Only ever run by hand, so no push or tag publishes anything:
+#   gh workflow run crates.yml --ref main                      checks the package, as publishing would, and stops there
+#   gh workflow run crates.yml --ref v0.1.0 -f publish=true    publishes that version, from its tag
+# The token is the CARGO_REGISTRY_TOKEN repository secret.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish for good, from a version tag. Off, it only checks the package.
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-io
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Publishing is from the version's own tag, with the token there
+        if: inputs.publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          version="$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "::error::Run this from the tag v$version, which Cargo.toml's version asks for, not from $GITHUB_REF."
+            exit 1
+          fi
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::Add the CARGO_REGISTRY_TOKEN repository secret, allowed to publish pixelsmelt (and to create it, for the first version)."
+            exit 1
+          fi
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: What goes in
+        run: cargo package --list --locked
+      - name: Check the package
+        run: cargo publish --dry-run --locked
+      - name: Publish
+        if: inputs.publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish --locked
