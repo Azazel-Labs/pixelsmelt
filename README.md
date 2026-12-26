@@ -3,6 +3,8 @@
 # pixelsmelt
 
 [![CI](https://github.com/Azazel-Labs/pixelsmelt/actions/workflows/ci.yml/badge.svg)](https://github.com/Azazel-Labs/pixelsmelt/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/pixelsmelt)](https://crates.io/crates/pixelsmelt)
+[![docs.rs](https://img.shields.io/docsrs/pixelsmelt)](https://docs.rs/pixelsmelt)
 [![Rust 1.96+](https://img.shields.io/badge/rust-1.96%2B-orange?logo=rust)](https://www.rust-lang.org)
 [![License: MIT-0](https://img.shields.io/badge/license-MIT--0-blue)](LICENSE)
 
@@ -30,11 +32,9 @@ It does for images what [polysmelt](https://github.com/Azazel-Labs/polysmelt) do
 
 ## Quick start
 
-It isn't on crates.io yet:
-
 ```toml
 [dependencies]
-pixelsmelt = { git = "https://github.com/Azazel-Labs/pixelsmelt" }
+pixelsmelt = "0.1"
 ```
 
 ```rust no_run
