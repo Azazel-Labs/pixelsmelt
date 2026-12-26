@@ -28,21 +28,21 @@ All of these can have mipmaps, and the arrays, cubes and volumes that their form
 | Feature | Files | What's read | What isn't | Crate |
 | --- | --- | --- | --- | --- |
 | `dds` | `.dds` | Direct3D 9 and DX10 headers; BC1 to BC7 and plain formats | Packed video formats, typeless ones | |
-| `ktx` | `.ktx` | BC, ETC1, ETC2, EAC, ASTC and plain formats, either byte order | | |
+| `ktx` | `.ktx` | BC, ETC1, ETC2, EAC, ASTC, PVRTC and plain formats, either byte order | | |
 | `ktx2` | `.ktx2` | The same, plain or under Zstandard or zlib, animations, and mipple's field split | Basis Universal (ETC1S and UASTC) | `ruzstd`, `flate2` |
-| `pvr` | `.pvr` | Versions 2 and 3 | PVRTC | |
+| `pvr` | `.pvr` | Versions 2 and 3, PVRTC among them | PVRTC-II | |
 | `vtf` | `.vtf` | Versions 7.0 to 7.6, frames as an animation | | |
 | `astc` | `.astc` | 2D blocks | 3D blocks | |
 | `cube` | `.cube` | 1D and 3D lookup tables, as floats, with their domain in `Info::tags` | A file with both | |
 
 ## Blocks
 
-BC1 to BC7 (signed ones too), ETC1, ETC2, EAC and ASTC of all 14 2D sizes are decompressed. ASTC's HDR blocks aren't:
+BC1 to BC7 (signed ones too), ETC1, ETC2, EAC, PVRTC and ASTC of all 14 2D sizes are decompressed. ASTC's HDR blocks aren't:
 they come out magenta, as the specification says a decoder without HDR must show them.
 
 ## Not read yet
 
-OpenEXR, JPEG XL, AVIF, HEIC, JPEG 2000, GIMP, Aseprite, Basis Universal and PVRTC. A file of one of these is
+OpenEXR, JPEG XL, AVIF, HEIC, JPEG 2000, GIMP, Aseprite, Basis Universal and PVRTC-II. A file of one of these is
 `Unsupported`, and the message says which.
 
 ## Written

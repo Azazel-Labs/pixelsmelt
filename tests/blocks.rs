@@ -163,6 +163,43 @@ fn eac() {
     }
 }
 
+/// PVRTC's pixels are made from more than one block, so whole pictures of them are compared.
+#[test]
+fn pvrtc() {
+    let mut seed = 0xA076_1D64_78BD_642Fu64;
+    let mut looked_at = 0;
+    for (block, bw) in [(Block::Pvrtc4Bpp, 4), (Block::Pvrtc2Bpp, 8)] {
+        for (across, down) in [(2, 2), (4, 4), (16, 16), (8, 2), (2, 16), (64, 32)] {
+            let (w, h) = (across * bw, down * 4);
+            for _ in 0..20 {
+                let blocks: Vec<u8> = (0..across * down * 8)
+                    .map(|_| {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        seed as u8
+                    })
+                    .collect();
+                let mut out = vec![0u32; w * h];
+                match block {
+                    Block::Pvrtc4Bpp => texture2ddecoder::decode_pvrtc_4bpp(&blocks, w, h, &mut out),
+                    _ => texture2ddecoder::decode_pvrtc_2bpp(&blocks, w, h, &mut out),
+                }
+                .unwrap();
+                let ours = Image::flat(Format::Block(block), w as u32, h as u32, blocks)
+                    .unwrap()
+                    .to_rgba8();
+                for (i, (o, t)) in ours.data().as_chunks().0.iter().zip(&out).enumerate() {
+                    let [b, g, r, a] = t.to_le_bytes();
+                    assert_eq!(*o, [r, g, b, a], "{block}, {w} by {h}, pixel {}, {}", i % w, i / w);
+                    looked_at += 1;
+                }
+            }
+        }
+    }
+    assert!(looked_at > 100_000);
+}
+
 #[test]
 fn astc() {
     for (w, h) in [(4, 4), (5, 4), (6, 6), (8, 5), (10, 8), (12, 12)] {

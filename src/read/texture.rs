@@ -293,6 +293,10 @@ pub(super) fn of_vk(vk: u32) -> Option<(Stored, bool)> {
         1_000_340_000 => ARGB4,
         1_000_340_001 => ABGR4,
         1_000_470_001 => A8,
+        1_000_054_000 => block(Block::Pvrtc2Bpp),
+        1_000_054_001 => block(Block::Pvrtc4Bpp),
+        1_000_054_004 => return Some((block(Block::Pvrtc2Bpp), true)),
+        1_000_054_005 => return Some((block(Block::Pvrtc4Bpp), true)),
         131..=184 => {
             let (b, srgb) = block_of_vk(vk)?;
             return Some((block(b), srgb));
@@ -346,6 +350,8 @@ pub(crate) fn to_vk(format: Format, srgb: bool, alpha: bool) -> Option<u32> {
             157 + 2 * ASTC_SIZES.iter().position(|&s| s == (w, h)).map_or(0, |i| i as u32) + srgb
         }
         Format::Block(Block::Bc1) if !alpha => 131 + srgb,
+        Format::Block(Block::Pvrtc2Bpp) => 1_000_054_000 + 4 * srgb,
+        Format::Block(Block::Pvrtc4Bpp) => 1_000_054_001 + 4 * srgb,
         Format::Block(b) => {
             let (vk, _, has) = VK_BLOCKS.iter().find(|v| v.1 == b)?;
             vk + if *has { srgb } else { 0 }
@@ -444,6 +450,10 @@ pub(super) fn of_gl(internal: u32) -> Option<(Block, bool)> {
         0x9277 => (Block::Etc2A1, true),
         0x9278 => (Block::Etc2A8, false),
         0x9279 => (Block::Etc2A8, true),
+        0x8C01 | 0x8C03 => (Block::Pvrtc2Bpp, false),
+        0x8C00 | 0x8C02 => (Block::Pvrtc4Bpp, false),
+        0x8A54 | 0x8A56 => (Block::Pvrtc2Bpp, true),
+        0x8A55 | 0x8A57 => (Block::Pvrtc4Bpp, true),
         0x93B0..=0x93BD | 0x93D0..=0x93DD => {
             let (w, h) = ASTC_SIZES[(internal & 0xF) as usize];
             (Block::Astc(w, h), internal >= 0x93D0)
@@ -504,6 +514,12 @@ mod tests {
                 back == vk || matches!(vk, 13 | 20 | 27 | 41 | 51 | 52 | 57 | 74 | 81 | 88 | 95),
                 "{vk} {back}"
             );
+        }
+        for b in [Block::Pvrtc2Bpp, Block::Pvrtc4Bpp] {
+            for srgb in [false, true] {
+                let vk = to_vk(Format::Block(b), srgb, true).unwrap();
+                assert_eq!(of_vk(vk), Some((block(b), srgb)));
+            }
         }
         for (w, h) in ASTC_SIZES {
             let f = Format::Block(Block::Astc(w, h));

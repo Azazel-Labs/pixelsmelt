@@ -20,6 +20,7 @@
 //! | BC3, ETC2 with alpha | the alpha half as BC4's, then the color half as BC1's |
 //! | BC7 | the six below |
 //! | BC2, BC6H, ASTC | whole blocks |
+//! | PVRTC | bytes 0 to 3, then bytes 4 to 7 |
 //!
 //! BC7's are taken apart by field, as its fields aren't on bytes:
 //!
@@ -48,12 +49,14 @@ fn pieces(block: Block) -> Option<&'static [Piece]> {
     const TWO: &[Piece] = &[(0, 1), (8, 1), (1, 1), (9, 1), (2, 6), (10, 6)];
     const BOTH: &[Piece] = &[(0, 1), (1, 1), (2, 6), (8, 1), (9, 1), (10, 1), (11, 1), (12, 4)];
     const WHOLE: &[Piece] = &[(0, 16)];
+    const HALVES: &[Piece] = &[(0, 4), (4, 4)];
     Some(match block {
         Block::Bc1 | Block::Etc1 | Block::Etc2 | Block::Etc2A1 => COLOR,
         Block::Bc4 | Block::Bc4S | Block::EacR11 | Block::EacR11S => CHANNEL,
         Block::Bc5 | Block::Bc5S | Block::EacRg11 | Block::EacRg11S => TWO,
         Block::Bc3 | Block::Etc2A8 => BOTH,
         Block::Bc2 | Block::Bc6h | Block::Bc6hS | Block::Astc(..) => WHOLE,
+        Block::Pvrtc2Bpp | Block::Pvrtc4Bpp => HALVES,
         Block::Bc7 => return None,
     })
 }
@@ -337,7 +340,7 @@ mod tests {
             .collect()
     }
 
-    const BLOCKS: [Block; 11] = [
+    const BLOCKS: [Block; 12] = [
         Block::Bc1,
         Block::Bc2,
         Block::Bc3,
@@ -349,6 +352,7 @@ mod tests {
         Block::Etc2A8,
         Block::EacRg11,
         Block::Astc(6, 6),
+        Block::Pvrtc4Bpp,
     ];
 
     #[test]

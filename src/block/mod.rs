@@ -1,13 +1,15 @@
-//! Decompressing the blocks GPUs read: BC1 to BC7, ETC1, ETC2, EAC and ASTC.
+//! Decompressing the blocks GPUs read: BC1 to BC7, ETC1, ETC2, EAC, ASTC and PVRTC.
 //!
-//! Every decoder here is our own, first written for mipple, and is checked against independent ones in
-//! `tests/blocks.rs`. Each takes one block and gives its pixels in rows, as the bytes [`Block::plain`] says.
+//! Every decoder here is our own, most of them first written for mipple, and is checked against independent ones in
+//! `tests/blocks.rs`. Each takes one block and gives its pixels in rows, as the bytes [`Block::plain`] says, but for
+//! PVRTC's, whose blocks mean nothing one at a time.
 
 mod astc;
 mod bc;
 mod bc6h;
 mod bc7;
 mod etc;
+mod pvrtc;
 mod tables;
 
 pub(crate) use bc7::MODES;
@@ -43,6 +45,8 @@ pub(crate) fn decompress(block: Block, width: u32, height: u32, blocks: &[u8], o
                 astc::decode(b, bw, bh, o);
             });
         }
+        Block::Pvrtc2Bpp => pvrtc::decompress(size, 8, blocks, out),
+        Block::Pvrtc4Bpp => pvrtc::decompress(size, 4, blocks, out),
     }
 }
 
@@ -110,6 +114,8 @@ mod tests {
             Block::EacR11S,
             Block::EacRg11,
             Block::EacRg11S,
+            Block::Pvrtc2Bpp,
+            Block::Pvrtc4Bpp,
         ];
         all.extend(ASTC_SIZES.map(|(w, h)| Block::Astc(w, h)));
         let mut seed = 0x2545_F491_4F6C_DD1Du64;

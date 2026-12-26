@@ -421,8 +421,8 @@ impl Image {
     ///
     /// # Errors
     ///
-    /// [`Invalid`](crate::ErrorKind::Invalid) when the image isn't a single flat picture, or doesn't divide evenly (into
-    /// whole blocks, for blocks).
+    /// [`Invalid`](crate::ErrorKind::Invalid) when the image isn't a single flat picture, doesn't divide evenly (into
+    /// whole blocks, for blocks), or is PVRTC.
     pub fn cut(self, columns: u32, rows: u32, into: Axis) -> Result<Self> {
         let s = self.info.shape;
         ensure!(
@@ -432,6 +432,11 @@ impl Image {
         );
         ensure!(columns > 0 && rows > 0, Invalid, "an image can't be cut into nothing");
         let (w, h) = (s.width / columns, s.height / rows);
+        ensure!(
+            !matches!(self.info.format, Format::Block(b) if b.is_pvrtc()),
+            Invalid,
+            "PVRTC's blocks can't be cut apart"
+        );
         let (uw, uh) = self.info.format.unit_size();
         ensure!(
             w > 0 && h > 0 && w * columns == s.width && h * rows == s.height && w % uw == 0 && h % uh == 0,

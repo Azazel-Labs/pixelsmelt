@@ -19,8 +19,8 @@ It does for images what [polysmelt](https://github.com/Azazel-Labs/polysmelt) do
 - **One shape for everything.** Width, height, depth, mipmap levels, frames, layers and faces mean the same in every
   format. Rows start at the top, photos are upright, and every frame of an animation is the whole picture.
   [What every reader guarantees →](docs/consistency.md)
-- **Blocks stay blocks.** BC1 to BC7, ETC1, ETC2, EAC and ASTC come out as a GPU reads them, and are decompressed when
-  asked, whichever file they were in.
+- **Blocks stay blocks.** BC1 to BC7, ETC1, ETC2, EAC, ASTC and PVRTC come out as a GPU reads them, and are
+  decompressed when asked, whichever file they were in.
 - **Whichever reader is faster.** PNG, JPEG and WebP use the crates that are quickest at them, and GIF, among others, has
   its own. [Timed against other crates →](docs/performance.md)
 - **Made for running programs.** Compressed textures are unpacked at load time with no C, in the browser too. That

@@ -309,6 +309,7 @@ fn describe(image: &Image, vk: u32, compressed: bool) -> Vec<u8> {
                 Block::EacRg11 => (161, &[(0, 64, 0), (64, 64, 1)]),
                 Block::EacRg11S => (161, &[(0, 64, SIGNED), (64, 64, 1 | SIGNED)]),
                 Block::Astc(..) => (162, &[(0, 128, 0)]),
+                Block::Pvrtc2Bpp | Block::Pvrtc4Bpp => (164, &[(0, 64, 0)]),
             };
             parts.extend(list);
             model
@@ -406,6 +407,8 @@ mod tests {
             B::EacR11S,
             B::EacRg11,
             B::EacRg11S,
+            B::Pvrtc2Bpp,
+            B::Pvrtc4Bpp,
         ];
         out.extend(
             blocks

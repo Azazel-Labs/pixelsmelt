@@ -14,8 +14,6 @@ pub(super) fn plan(b: &[u8], _: Options) -> Result<Plan<'_>> {
     if b.starts_with(b"PVR\x03") { v3(b) } else { v2(b) }
 }
 
-const PVRTC: &str = "PVRTC, which isn't read yet";
-
 fn v3(b: &[u8]) -> Result<Plan<'_>> {
     let word = |i: usize| le32(b, i * 4);
     let flags = word(1)?;
@@ -23,7 +21,9 @@ fn v3(b: &[u8]) -> Result<Plan<'_>> {
     let channel = word(5)?;
     let stored = if format >> 32 == 0 {
         Stored::As(Format::Block(match format {
-            0..=5 => bail!(Unsupported, "{PVRTC}"),
+            0 | 1 => Block::Pvrtc2Bpp,
+            2 | 3 => Block::Pvrtc4Bpp,
+            4 | 5 => bail!(Unsupported, "PVRTC-II isn't read"),
             6 => Block::Etc1,
             7 => Block::Bc1,
             8 | 9 => Block::Bc2,
@@ -52,7 +52,12 @@ fn v3(b: &[u8]) -> Result<Plan<'_>> {
     } else {
         named(format.to_le_bytes(), channel)?
     };
-    finish(b, stored, v3_shape(b)?, flags, matches!(format, 8 | 10))
+    let mut plan = finish(b, stored, v3_shape(b)?, flags, matches!(format, 8 | 10))?;
+    // PVRTC without its alpha.
+    if matches!(format, 0 | 2) {
+        plan.info.alpha = Alpha::Opaque;
+    }
+    Ok(plan)
 }
 
 fn v3_shape(b: &[u8]) -> Result<Shape> {
@@ -174,7 +179,8 @@ fn v2(b: &[u8]) -> Result<Plan<'_>> {
     );
     let flags = word(4)?;
     let stored = match flags & 0xFF {
-        0x0C | 0x0D | 0x18 | 0x19 => bail!(Unsupported, "{PVRTC}"),
+        0x0C | 0x18 => Stored::As(Format::Block(Block::Pvrtc2Bpp)),
+        0x0D | 0x19 => Stored::As(Format::Block(Block::Pvrtc4Bpp)),
         0x10 => texture::RGBA4,
         0x11 => texture::RGBA5551,
         0x12 => texture::RGBA8,
@@ -257,8 +263,13 @@ mod tests {
         let rgb565 = u64::from_le_bytes(*b"rgb\0\x05\x06\x05\0");
         let image = crate::read(&v3_file(rgb565, 4, (1, 1), 1, 1, &0xF800u16.to_le_bytes()), "").unwrap();
         assert_eq!(image.data(), [255, 0, 0]);
-        let error = crate::read(&v3_file(3, 0, (8, 8), 1, 1, &[0; 32]), "").unwrap_err();
-        assert_eq!(error.to_string(), "PVR: PVRTC, which isn't read yet");
+        // Smaller levels still have two blocks each way.
+        let image = crate::read(&v3_file(3, 0, (8, 8), 1, 4, &[7; 128]), "").unwrap();
+        assert_eq!(image.format(), Format::Block(Block::Pvrtc4Bpp));
+        assert!(image.is_whole() && image.info().has_alpha());
+        let image = crate::read(&v3_file(2, 0, (8, 8), 1, 1, &[7; 32]), "").unwrap();
+        assert!(!image.info().has_alpha());
+        assert!(crate::read(&v3_file(5, 0, (8, 8), 1, 1, &[0; 32]), "").is_err());
     }
 
     #[test]

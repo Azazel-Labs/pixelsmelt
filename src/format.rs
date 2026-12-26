@@ -86,6 +86,11 @@ pub enum Block {
     EacRg11S,
     /// ASTC with blocks this many pixels wide and high (4x4 to 12x12).
     Astc(u8, u8),
+    /// PVRTC of 2 bits a pixel, in blocks of 8 by 4: RGB, or RGBA. PVRTC's blocks aren't in rows but in Z-order, there
+    /// are at least two each way, and they can't be cut apart, as each pixel is made from the four around it.
+    Pvrtc2Bpp,
+    /// PVRTC of 4 bits a pixel, in blocks of 4 by 4.
+    Pvrtc4Bpp,
 }
 
 /// ASTC's 2D block sizes, in the order every container numbers them.
@@ -149,6 +154,7 @@ impl Block {
     pub const fn size(self) -> (u32, u32) {
         match self {
             Self::Astc(w, h) => (w as u32, h as u32),
+            Self::Pvrtc2Bpp => (8, 4),
             _ => (4, 4),
         }
     }
@@ -164,9 +170,16 @@ impl Block {
             | Self::Etc2
             | Self::Etc2A1
             | Self::EacR11
-            | Self::EacR11S => 8,
+            | Self::EacR11S
+            | Self::Pvrtc2Bpp
+            | Self::Pvrtc4Bpp => 8,
             _ => 16,
         }
+    }
+
+    /// Whether it's PVRTC, whose blocks lean on each other.
+    pub(crate) const fn is_pvrtc(self) -> bool {
+        matches!(self, Self::Pvrtc2Bpp | Self::Pvrtc4Bpp)
     }
 
     /// The plain channels and samples it decompresses to: the least that holds everything a block can.
@@ -251,13 +264,22 @@ impl Format {
     /// Bytes from one row to the next (a row of blocks, for blocks).
     #[must_use]
     pub fn row_bytes(self, width: u32) -> usize {
-        width.div_ceil(self.unit_size().0) as usize * self.unit_bytes()
+        self.units(width, self.unit_size().0) as usize * self.unit_bytes()
     }
 
     /// Rows a slice `height` pixels high takes (rows of blocks, for blocks).
     #[must_use]
     pub fn rows(self, height: u32) -> u32 {
-        height.div_ceil(self.unit_size().1)
+        self.units(height, self.unit_size().1)
+    }
+
+    /// Units `n` pixels take when each is `of` long.
+    fn units(self, n: u32, of: u32) -> u32 {
+        let least = match self {
+            Self::Block(b) if b.is_pvrtc() && n > 0 => 2,
+            _ => 0,
+        };
+        n.div_ceil(of).max(least)
     }
 
     /// Bytes `width` by `height` by `depth` pixels take. `u64`, as headers claim sizes no memory holds; it stops at
@@ -265,8 +287,8 @@ impl Format {
     #[must_use]
     pub fn bytes(self, width: u32, height: u32, depth: u32) -> u64 {
         let (w, h) = self.unit_size();
-        u64::from(width.div_ceil(w))
-            .saturating_mul(u64::from(height.div_ceil(h)))
+        u64::from(self.units(width, w))
+            .saturating_mul(u64::from(self.units(height, h)))
             .saturating_mul(u64::from(depth))
             .saturating_mul(self.unit_bytes() as u64)
     }
@@ -319,6 +341,8 @@ impl fmt::Display for Block {
             Self::EacRg11 => "EAC RG11",
             Self::EacRg11S => "EAC RG11 signed",
             Self::Astc(w, h) => return write!(f, "ASTC {w}x{h}"),
+            Self::Pvrtc2Bpp => "PVRTC 2bpp",
+            Self::Pvrtc4Bpp => "PVRTC 4bpp",
         })
     }
 }
@@ -343,6 +367,9 @@ mod tests {
         assert_eq!(bc1.row_bytes(5), 16);
         assert_eq!(Format::Block(Block::Astc(12, 10)).bytes(13, 11, 2), 128);
         assert_eq!(Format::RGB8.bytes(3, 2, 2), 36);
+        // At least two each way.
+        assert_eq!(Format::Block(Block::Pvrtc2Bpp).bytes(4, 4, 1), 32);
+        assert_eq!(Format::Block(Block::Pvrtc4Bpp).bytes(16, 8, 1), 64);
         assert_eq!(Format::RGBA32F.bytes(u32::MAX, u32::MAX, u32::MAX), u64::MAX);
         assert_eq!(Format::Block(Block::Astc(8, 5)).to_string(), "ASTC 8x5");
         assert_eq!(Format::RGBA8.to_string(), "8-bit RGBA");

@@ -43,8 +43,8 @@ pub(super) fn plan(b: &[u8], _: Options) -> Result<Plan<'_>> {
 
     let format = stored.format();
     let mut info = Info::new(format, shape).stored(stored.name());
-    // These two are BC1 without its alpha.
-    if matches!(internal, 0x83F0 | 0x8C4C) && kind == 0 {
+    // These are BC1 and PVRTC without their alpha.
+    if matches!(internal, 0x83F0 | 0x8C4C | 0x8C00 | 0x8C01 | 0x8A54 | 0x8A55) && kind == 0 {
         info.alpha = Alpha::Opaque;
     }
     if srgb {
