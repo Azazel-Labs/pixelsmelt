@@ -1,2 +1,4 @@
 # LF everywhere, whatever core.autocrlf says.
 * text=auto eol=lf
+*.ktx2 binary
+*.gif binary
