@@ -22,7 +22,7 @@ It does for images what [polysmelt](https://github.com/Azazel-Labs/polysmelt) do
 - **Blocks stay blocks.** BC1 to BC7, ETC1, ETC2, EAC and ASTC come out as a GPU reads them, and are decompressed when
   asked, whichever file they were in.
 - **Whichever reader is faster.** PNG, JPEG and WebP use the crates that are quickest at them, and GIF, among others, has
-  its own. `bench/` times pixelsmelt against other crates.
+  its own. [Timed against other crates →](docs/performance.md)
 - **Made for running programs.** Compressed textures are unpacked at load time with no C, in the browser too. That
   includes the rearranged blocks that mipple makes to compress better, which are put back as they were.
 - **Safe with files from anywhere.** There's no `unsafe`. A damaged file gives what it has, and says so, or an error. It
