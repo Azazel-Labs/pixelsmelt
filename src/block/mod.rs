@@ -1,0 +1,135 @@
+//! Decompressing the blocks GPUs read: BC1 to BC7, ETC1, ETC2, EAC and ASTC.
+//!
+//! Every decoder here is our own, first written for mipple, and is checked against independent ones in
+//! `tests/blocks.rs`. Each takes one block and gives its pixels in rows, as the bytes [`Block::plain`] says.
+
+mod astc;
+mod bc;
+mod bc6h;
+mod bc7;
+mod etc;
+mod tables;
+
+pub(crate) use bc7::MODES;
+
+use crate::Block;
+
+/// The pixels of one slice of `width` by `height`, out of its blocks, as [`Block::plain`]'s format.
+///
+/// `blocks` and `out` are exactly as long as the format says; the caller checks.
+pub(crate) fn decompress(block: Block, width: u32, height: u32, blocks: &[u8], out: &mut [u8]) {
+    let size = (width as usize, height as usize);
+    match block {
+        Block::Bc1 => each::<8, 4, 16>(size, (4, 4), blocks, out, bc::bc1),
+        Block::Bc2 => each::<16, 4, 16>(size, (4, 4), blocks, out, bc::bc2),
+        Block::Bc3 => each::<16, 4, 16>(size, (4, 4), blocks, out, bc::bc3),
+        Block::Bc4 => each::<8, 1, 16>(size, (4, 4), blocks, out, bc::bc4),
+        Block::Bc4S => each::<8, 1, 16>(size, (4, 4), blocks, out, bc::bc4s),
+        Block::Bc5 => each::<16, 2, 16>(size, (4, 4), blocks, out, bc::bc5),
+        Block::Bc5S => each::<16, 2, 16>(size, (4, 4), blocks, out, bc::bc5s),
+        Block::Bc6h => each::<16, 6, 16>(size, (4, 4), blocks, out, |b, o| bc6h::decode(b, false, o)),
+        Block::Bc6hS => each::<16, 6, 16>(size, (4, 4), blocks, out, |b, o| bc6h::decode(b, true, o)),
+        Block::Bc7 => each::<16, 4, 16>(size, (4, 4), blocks, out, bc7::decode),
+        Block::Etc1 | Block::Etc2 => each::<8, 3, 16>(size, (4, 4), blocks, out, etc::rgb),
+        Block::Etc2A1 => each::<8, 4, 16>(size, (4, 4), blocks, out, etc::rgb_a1),
+        Block::Etc2A8 => each::<16, 4, 16>(size, (4, 4), blocks, out, etc::rgba),
+        Block::EacR11 => each::<8, 2, 16>(size, (4, 4), blocks, out, etc::r11),
+        Block::EacR11S => each::<8, 2, 16>(size, (4, 4), blocks, out, etc::r11s),
+        Block::EacRg11 => each::<16, 4, 16>(size, (4, 4), blocks, out, etc::rg11),
+        Block::EacRg11S => each::<16, 4, 16>(size, (4, 4), blocks, out, etc::rg11s),
+        Block::Astc(w, h) => {
+            let (bw, bh) = (u32::from(w), u32::from(h));
+            each::<16, 4, 144>(size, (w.into(), h.into()), blocks, out, |b, o| {
+                astc::decode(b, bw, bh, o);
+            });
+        }
+    }
+}
+
+/// Runs `decode` over every block of `B` bytes, putting its pixels of `P` bytes where they go and leaving off those
+/// past the right and bottom edges.
+#[inline(always)]
+fn each<const B: usize, const P: usize, const N: usize>(
+    (w, h): (usize, usize),
+    (bw, bh): (usize, usize),
+    blocks: &[u8],
+    out: &mut [u8],
+    decode: impl Fn(&[u8; B], &mut [[u8; P]; N]),
+) {
+    let mut pixels = [[0u8; P]; N];
+    let across = w.div_ceil(bw).max(1);
+    let out = out.as_chunks_mut::<P>().0;
+    let rows = blocks.as_chunks::<B>().0.chunks_exact(across);
+    for (row, out) in rows.zip(out.chunks_mut((w * bh).max(1))) {
+        let high = (out.len() / w).min(h);
+        for (x, block) in row.iter().enumerate() {
+            decode(block, &mut pixels);
+            let left = x * bw;
+            let wide = bw.min(w - left);
+            for y in 0..high {
+                let at = y * w + left;
+                // Whole blocks, nearly all of them, copy a fixed size.
+                if let (true, Some(to), Some(from)) = (
+                    wide == 4 && bw == 4,
+                    out[at..].first_chunk_mut::<4>(),
+                    pixels[y * 4..].first_chunk::<4>(),
+                ) {
+                    *to = *from;
+                } else {
+                    out[at..at + wide].copy_from_slice(&pixels[y * bw..y * bw + wide]);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::ASTC_SIZES;
+
+    /// Whatever the bits are, a block decodes to something, at every size that cuts it.
+    #[test]
+    fn no_block_is_too_strange() {
+        let mut all = vec![
+            Block::Bc1,
+            Block::Bc2,
+            Block::Bc3,
+            Block::Bc4,
+            Block::Bc4S,
+            Block::Bc5,
+            Block::Bc5S,
+            Block::Bc6h,
+            Block::Bc6hS,
+            Block::Bc7,
+            Block::Etc1,
+            Block::Etc2,
+            Block::Etc2A1,
+            Block::Etc2A8,
+            Block::EacR11,
+            Block::EacR11S,
+            Block::EacRg11,
+            Block::EacRg11S,
+        ];
+        all.extend(ASTC_SIZES.map(|(w, h)| Block::Astc(w, h)));
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        for block in all {
+            let (c, s) = block.plain();
+            let format = crate::Format::Block(block);
+            for (w, h) in [(1, 1), (13, 7), (64, 64)] {
+                let n = format.bytes(w, h, 1) as usize;
+                let blocks: Vec<u8> = (0..n)
+                    .map(|_| {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        seed as u8
+                    })
+                    .collect();
+                let mut out = vec![0; (w * h) as usize * c.count() * s.bytes()];
+                decompress(block, w, h, &blocks, &mut out);
+                assert!(w == 1 || out.iter().any(|&b| b != 0), "{block}");
+            }
+        }
+    }
+}

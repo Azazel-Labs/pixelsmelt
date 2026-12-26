@@ -1,0 +1,18 @@
+[package]
+name = "bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Apart from the crate, as it's the one thing here that needs a C compiler (for zstd).
+[workspace]
+
+[dependencies]
+pixelsmelt = { path = ".." }
+image = { version = "0.25", default-features = false, features = ["png", "gif", "bmp", "tga", "tiff", "webp", "qoi", "jpeg"] }
+gif = "0.14"
+texture2ddecoder = "0.1"
+zstd = "0.14"
+
+[profile.release]
+debug = false

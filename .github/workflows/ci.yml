@@ -1,0 +1,69 @@
+name: CI
+
+# Formatting, clippy with everything and with each format alone, the tests, the browser build, and the minimum Rust
+# version the README promises.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install && rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets
+      - name: Each format alone
+        run: |
+          for f in "" fs minimal png jpeg gif webp bmp tga qoi tiff psd pnm hdr pcx ico dds ktx ktx2 pvr vtf astc cube; do
+            echo "::group::${f:-none}"
+            cargo clippy --lib --no-default-features --features "$f"
+            echo "::endgroup::"
+          done
+      - name: The browser
+        run: cargo clippy --lib --target wasm32-unknown-unknown
+      - name: Documentation
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: No C compilers or native libraries among the dependencies
+        run: |
+          cargo tree -e normal,build --prefix none --target all --all-features | sed 's/ .*//' | sort -u > deps.txt
+          if grep -E -x 'cc|cmake|bindgen|pkg-config|vcpkg|nasm-rs|cxx|cxx-build|.*-sys' deps.txt; then exit 1; fi
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
+      - run: cargo test --lib --no-default-features --features minimal
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.96 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo +1.96 check

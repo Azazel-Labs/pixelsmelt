@@ -1,0 +1,125 @@
+[package]
+name = "pixelsmelt"
+version = "0.1.0"
+edition = "2024"
+license = "MIT-0"
+rust-version = "1.96"
+description = "Pure-Rust image loading: one description of still, animated, transparent, block-compressed, cube and volume images, whatever file they came in"
+keywords = ["image", "texture", "dds", "ktx2", "animation"]
+categories = ["graphics", "game-development", "multimedia::images", "parser-implementations"]
+repository = "https://github.com/Azazel-Labs/pixelsmelt"
+readme = "README.md"
+include = ["/src", "/examples", "/docs", "/README.md", "/CHANGELOG.md", "/LICENSE", "/Cargo.toml"]
+# Nothing goes to crates.io until it's decided that this is public.
+publish = false
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["minimal", "png", "jpeg", "webp", "tiff", "ktx2"]
+# The readers with no dependencies, and file access: `default-features = false, features = ["minimal"]`.
+minimal = ["fs", "gif", "bmp", "tga", "qoi", "psd", "pnm", "hdr", "pcx", "dds", "ktx", "pvr", "vtf", "astc", "cube", "ico"]
+# Reading from the file system: `open`, `probe_file` and `Loader::open`.
+fs = []
+# PNG and APNG, read and written.
+png = ["dep:png"]
+jpeg = ["dep:zune-jpeg"]
+# GIF, every frame.
+gif = []
+# WebP, still and animated.
+webp = ["dep:image-webp"]
+bmp = []
+tga = []
+qoi = []
+tiff = ["dep:flate2"]
+# A Photoshop document's merged image (PSD and PSB).
+psd = []
+# PBM, PGM, PPM, PAM and PFM.
+pnm = []
+# Radiance HDR.
+hdr = []
+pcx = []
+# Windows icons and cursors. The PNG images inside need `png`.
+ico = ["bmp"]
+# DirectDraw Surface: mips, arrays, cubes and volumes, BC1 to BC7 and uncompressed.
+dds = []
+# KTX 1.
+ktx = []
+# KTX 2, read (Zstandard and zlib too) and written.
+ktx2 = ["dep:ruzstd", "dep:flate2"]
+# PowerVR, versions 2 and 3.
+pvr = []
+# Valve Texture Format.
+vtf = []
+# The ASTC encoder's own `.astc` files.
+astc = []
+# Adobe and Resolve `.cube` color lookup tables, as volumes.
+cube = []
+
+[dependencies]
+png = { version = "0.18.1", optional = true }
+# 0.5.19 puts CMYK pixels where they belong; older ones didn't.
+zune-jpeg = { version = "0.5.19", optional = true }
+image-webp = { version = "0.2.5", optional = true }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
+ruzstd = { version = "0.9.1", optional = true }
+
+[dev-dependencies]
+# Independent decoders and encoders that the readers are checked against.
+image = { version = "0.25", default-features = false, features = ["png", "gif", "bmp", "tga", "tiff", "webp", "qoi", "pnm", "hdr", "ico", "jpeg"] }
+texture2ddecoder = "0.1"
+ddsfile = "0.5"
+ktx2 = "0.4"
+
+[[example]]
+name = "inspect"
+required-features = ["fs"]
+
+[[example]]
+name = "convert"
+required-features = ["fs", "png", "ktx2"]
+
+[profile.dev]
+# The block decoders are checked over many thousands of blocks.
+opt-level = 1
+
+# Its ASTC arithmetic relies on wrapping.
+[profile.dev.package.texture2ddecoder]
+overflow-checks = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+float_cmp_const = "warn"
+lossy_float_literal = "warn"
+# Pixels are narrow integers worked out in wide ones, so casts that cut are most of the arithmetic here. Sizes, where
+# a cut would be a bug, go through `Shape`'s checked sums instead.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_lossless = "allow"
+many_single_char_names = "allow"
+similar_names = "allow"
+# Readers are long matches over a format's records; splitting them hides the format's shape.
+too_many_lines = "allow"
+chunks_exact_to_as_chunks = "allow"
+# The loops over blocks and pixels are written for the compiler to unroll and fix the sizes of.
+inline_always = "allow"
+needless_range_loop = "allow"
+trivially_copy_pass_by_ref = "allow"
+# Masks and arms that follow a format's own tables are left the way they're written there.
+verbose_bit_mask = "allow"
+match_same_arms = "allow"
+needless_for_each = "allow"
+large_stack_arrays = "allow"
+struct_field_names = "allow"
+single_match_else = "allow"
+needless_pass_by_value = "allow"
+items_after_statements = "allow"
+format_push_string = "allow"
+decimal_bitwise_operands = "allow"
