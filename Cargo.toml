@@ -1,9 +1,9 @@
 [package]
 name = "pixelsmelt"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT-0"
-rust-version = "1.96"
+rust-version = "1.88"
 description = "Pure-Rust image loading: one description of still, animated, transparent, block-compressed, cube and volume images, whatever file they came in"
 keywords = ["image", "texture", "dds", "ktx2", "animation"]
 categories = ["graphics", "game-development", "multimedia::images", "parser-implementations"]

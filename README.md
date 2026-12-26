@@ -5,7 +5,7 @@
 [![CI](https://github.com/Azazel-Labs/pixelsmelt/actions/workflows/ci.yml/badge.svg)](https://github.com/Azazel-Labs/pixelsmelt/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/pixelsmelt)](https://crates.io/crates/pixelsmelt)
 [![docs.rs](https://img.shields.io/docsrs/pixelsmelt)](https://docs.rs/pixelsmelt)
-[![Rust 1.96+](https://img.shields.io/badge/rust-1.96%2B-orange?logo=rust)](https://www.rust-lang.org)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange?logo=rust)](https://www.rust-lang.org)
 [![License: MIT-0](https://img.shields.io/badge/license-MIT--0-blue)](LICENSE)
 
 </div>
@@ -93,7 +93,7 @@ memory. `default-features = false, features = ["minimal"]` has the 15 formats th
 
 ## Minimum Rust
 
-Rust 1.96.
+Rust 1.88.
 
 ## License
 

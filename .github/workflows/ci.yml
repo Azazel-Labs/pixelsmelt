@@ -64,6 +64,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: rustup toolchain install 1.96 --profile minimal
+      - run: rustup toolchain install 1.88 --profile minimal
       - uses: Swatinem/rust-cache@v2
-      - run: cargo +1.96 check
+      - run: cargo +1.88 check
