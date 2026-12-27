@@ -262,19 +262,23 @@ fn inflate(scheme: Scheme, src: &[u8], open: &mut Open, out: &mut [u8]) -> Resul
             decoder.set_max_window_size((out.len().max(FREE) as u64).next_power_of_two().max(1 << 23));
             decoder
                 .decode_all(src, out)
-                .map_err(|e| Error::new(ErrorKind::Corrupt, format!("Zstandard: {e}")))
+                .map_err(|_| Error::new(ErrorKind::Corrupt, "damaged Zstandard data"))
         }
         Scheme::Zlib => {
-            let mut zlib = flate2::Decompress::new(true);
-            let status = zlib
-                .decompress(src, out, flate2::FlushDecompress::Finish)
-                .map_err(|e| Error::caused(ErrorKind::Corrupt, "", e))?;
-            ensure!(
-                status == flate2::Status::StreamEnd,
-                Corrupt,
-                "a level that's not the size it should be"
-            );
-            Ok(size(zlib.total_out()))
+            let mut zlib = fdeflate::Decompressor::new();
+            let (mut read, mut made) = (0, 0);
+            while !zlib.is_done() {
+                let (r, m) = zlib
+                    .read(&src[read..], out, made, true)
+                    .map_err(|_| Error::new(ErrorKind::Corrupt, "damaged zlib data"))?;
+                (read, made) = (read + r, made + m);
+                ensure!(
+                    r + m > 0 || zlib.is_done(),
+                    Corrupt,
+                    "a level that's not the size it should be"
+                );
+            }
+            Ok(made)
         }
     }
 }
@@ -335,4 +339,42 @@ fn timing(keys: &[u8], layers: u32) -> Option<Animation> {
         plays: NonZeroU32::new(plays),
         declared: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Image;
+
+    #[test]
+    fn zlib_levels_must_be_whole_and_the_right_size() {
+        // Flat enough to be a long run, and with a stretch that isn't one.
+        let pixels: Vec<u8> = (0..64 * 64 * 4)
+            .map(|i| if i < 9000 { 7 } else { (i * i >> 7) as u8 })
+            .collect();
+        let image = Image::flat(Format::RGBA8, 64, 64, pixels.clone()).unwrap();
+        let plain = image.to_ktx2().unwrap();
+        let start = size(le64(&plain, HEADER).unwrap());
+        let file = |level: &[u8]| {
+            let mut file = plain[..start].to_vec();
+            file[44..48].copy_from_slice(&3u32.to_le_bytes());
+            file[HEADER + 8..HEADER + 16].copy_from_slice(&(level.len() as u64).to_le_bytes());
+            file.extend_from_slice(level);
+            crate::read(&file, "")
+        };
+        let level = fdeflate::compress_to_vec(&pixels);
+        assert_eq!(file(&level).unwrap().data(), pixels);
+        for wrong in [
+            &fdeflate::compress_to_vec(&pixels[4..])[..],
+            &fdeflate::compress_to_vec(&[&pixels[..], &[7; 4]].concat()),
+            &level[..level.len() / 2],
+            &level[..level.len() - 1],
+            &[],
+        ] {
+            assert!(file(wrong).is_err());
+        }
+        let mut damaged = level;
+        damaged[2] ^= 0xFF;
+        assert!(file(&damaged).is_err());
+    }
 }

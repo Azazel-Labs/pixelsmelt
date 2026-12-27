@@ -3,6 +3,8 @@
 ## Unreleased
 
 - TGA files of long runs are read faster.
+- A program that has pixelsmelt is about 130 KB smaller with the same features. Nothing it reads has changed.
+- An error from inside a PNG or a WebP has what went wrong in its message, as before, but no longer as its `source`.
 
 ## 0.1.2
 

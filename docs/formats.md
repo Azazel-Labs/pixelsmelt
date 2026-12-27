@@ -29,7 +29,7 @@ All of these can have mipmaps, and the arrays, cubes and volumes that their form
 | --- | --- | --- | --- | --- |
 | `dds` | `.dds` | Direct3D 9 and DX10 headers; BC1 to BC7 and plain formats | Packed video formats, typeless ones | |
 | `ktx` | `.ktx` | BC, ETC1, ETC2, EAC, ASTC, PVRTC and plain formats, either byte order | | |
-| `ktx2` | `.ktx2` | The same, plain or under Zstandard or zlib, animations, and mipple's field split | Basis Universal (ETC1S and UASTC) | `ruzstd`, `flate2` |
+| `ktx2` | `.ktx2` | The same, plain or under Zstandard or zlib, animations, and mipple's field split | Basis Universal (ETC1S and UASTC) | `ruzstd`, `fdeflate` |
 | `pvr` | `.pvr` | Versions 2 and 3, PVRTC among them | PVRTC-II | |
 | `vtf` | `.vtf` | Versions 7.0 to 7.6, frames as an animation | | |
 | `astc` | `.astc` | 2D blocks | 3D blocks | |

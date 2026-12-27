@@ -45,7 +45,7 @@ dds = []
 # KTX 1.
 ktx = []
 # KTX 2, read (Zstandard and zlib too) and written.
-ktx2 = ["dep:ruzstd", "dep:flate2"]
+ktx2 = ["dep:ruzstd", "dep:fdeflate"]
 # PowerVR, versions 2 and 3.
 pvr = []
 # Valve Texture Format.
@@ -58,9 +58,12 @@ cube = []
 [dependencies]
 png = { version = "0.18.1", optional = true }
 # 0.5.19 puts CMYK pixels where they belong; older ones didn't.
-zune-jpeg = { version = "0.5.19", optional = true }
+# Without `scaled`, which decodes to a smaller size and nothing here asks for.
+zune-jpeg = { version = "0.5.19", default-features = false, features = ["std", "x86", "neon"], optional = true }
 image-webp = { version = "0.2.5", optional = true }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
+# What `png` has too, so KTX 2's zlib brings no code of its own.
+fdeflate = { version = "0.3.7", optional = true }
 ruzstd = { version = "0.9.1", optional = true }
 
 [dev-dependencies]

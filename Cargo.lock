@@ -224,6 +224,7 @@ name = "pixelsmelt"
 version = "0.1.2"
 dependencies = [
  "ddsfile",
+ "fdeflate",
  "flate2",
  "image",
  "image-webp",

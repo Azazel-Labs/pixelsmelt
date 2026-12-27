@@ -63,19 +63,19 @@ pub(crate) fn decompress(block: Block, width: u32, height: u32, blocks: &[u8], o
         Block::Bc2 => each::<16, 4, 16>(size, (4, 4), blocks, out, bc::bc2),
         Block::Bc3 => each::<16, 4, 16>(size, (4, 4), blocks, out, bc::bc3),
         Block::Bc4 => each::<8, 1, 16>(size, (4, 4), blocks, out, bc::bc4),
-        Block::Bc4S => each::<8, 1, 16>(size, (4, 4), blocks, out, bc::bc4s),
+        Block::Bc4S => shared::<8, 1, 16>(size, (4, 4), blocks, out, bc::bc4s),
         Block::Bc5 => each::<16, 2, 16>(size, (4, 4), blocks, out, bc::bc5),
-        Block::Bc5S => each::<16, 2, 16>(size, (4, 4), blocks, out, bc::bc5s),
-        Block::Bc6h => each::<16, 6, 16>(size, (4, 4), blocks, out, |b, o| bc6h::decode(b, false, o)),
-        Block::Bc6hS => each::<16, 6, 16>(size, (4, 4), blocks, out, |b, o| bc6h::decode(b, true, o)),
+        Block::Bc5S => shared::<16, 2, 16>(size, (4, 4), blocks, out, bc::bc5s),
+        Block::Bc6h => shared::<16, 6, 16>(size, (4, 4), blocks, out, |b, o| bc6h::decode(b, false, o)),
+        Block::Bc6hS => shared::<16, 6, 16>(size, (4, 4), blocks, out, |b, o| bc6h::decode(b, true, o)),
         Block::Bc7 => each::<16, 4, 16>(size, (4, 4), blocks, out, bc7::decode),
-        Block::Etc1 | Block::Etc2 => each::<8, 3, 16>(size, (4, 4), blocks, out, etc::rgb),
-        Block::Etc2A1 => each::<8, 4, 16>(size, (4, 4), blocks, out, etc::rgb_a1),
-        Block::Etc2A8 => each::<16, 4, 16>(size, (4, 4), blocks, out, etc::rgba),
-        Block::EacR11 => each::<8, 2, 16>(size, (4, 4), blocks, out, etc::r11),
-        Block::EacR11S => each::<8, 2, 16>(size, (4, 4), blocks, out, etc::r11s),
-        Block::EacRg11 => each::<16, 4, 16>(size, (4, 4), blocks, out, etc::rg11),
-        Block::EacRg11S => each::<16, 4, 16>(size, (4, 4), blocks, out, etc::rg11s),
+        Block::Etc1 | Block::Etc2 => shared::<8, 3, 16>(size, (4, 4), blocks, out, etc::rgb),
+        Block::Etc2A1 => shared::<8, 4, 16>(size, (4, 4), blocks, out, etc::rgb_a1),
+        Block::Etc2A8 => shared::<16, 4, 16>(size, (4, 4), blocks, out, etc::rgba),
+        Block::EacR11 => shared::<8, 2, 16>(size, (4, 4), blocks, out, etc::r11),
+        Block::EacR11S => shared::<8, 2, 16>(size, (4, 4), blocks, out, etc::r11s),
+        Block::EacRg11 => shared::<16, 4, 16>(size, (4, 4), blocks, out, etc::rg11),
+        Block::EacRg11S => shared::<16, 4, 16>(size, (4, 4), blocks, out, etc::rg11s),
         Block::Astc(w, h) => {
             let (bw, bh) = (u32::from(w), u32::from(h));
             each::<16, 4, 144>(size, (w.into(), h.into()), blocks, out, |b, o| {
@@ -85,6 +85,19 @@ pub(crate) fn decompress(block: Block, width: u32, height: u32, blocks: &[u8], o
         Block::Pvrtc2Bpp => pvrtc::decompress(size, 8, blocks, out),
         Block::Pvrtc4Bpp => pvrtc::decompress(size, 4, blocks, out),
     }
+}
+
+/// [`each`], with one copy of its code for all the blocks of a size. The rest have a copy each, with `decode` inside it,
+/// as they're most of what's decompressed and quick enough for that to matter.
+#[inline(never)]
+fn shared<const B: usize, const P: usize, const N: usize>(
+    size: (usize, usize),
+    block: (usize, usize),
+    blocks: &[u8],
+    out: &mut [u8],
+    decode: fn(&[u8; B], &mut [[u8; P]; N]),
+) {
+    each(size, block, blocks, out, decode);
 }
 
 /// Runs `decode` over every block of `B` bytes, putting its pixels of `P` bytes where they go and leaving off those
@@ -107,20 +120,27 @@ fn each<const B: usize, const P: usize, const N: usize>(
             decode(block, &mut pixels);
             let left = x * bw;
             let wide = bw.min(w - left);
+            // Whole blocks, nearly all of them, copy a fixed size.
+            if wide < 4 || bw != 4 {
+                let from = pixels.as_flattened().chunks_exact(bw * P).take(high);
+                place(from, wide * P, &mut out.as_flattened_mut()[left * P..], w * P);
+                continue;
+            }
             for y in 0..high {
                 let at = y * w + left;
-                // Whole blocks, nearly all of them, copy a fixed size.
-                if let (true, Some(to), Some(from)) = (
-                    wide == 4 && bw == 4,
-                    out[at..].first_chunk_mut::<4>(),
-                    pixels[y * 4..].first_chunk::<4>(),
-                ) {
+                if let (Some(to), Some(from)) = (out[at..].first_chunk_mut::<4>(), pixels[y * 4..].first_chunk::<4>()) {
                     *to = *from;
-                } else {
-                    out[at..at + wide].copy_from_slice(&pixels[y * bw..y * bw + wide]);
                 }
             }
         }
+    }
+}
+
+/// The first `wide` bytes of each row of a block, put a `row` apart.
+#[inline(never)]
+fn place<'a>(rows: impl Iterator<Item = &'a [u8]>, wide: usize, out: &mut [u8], row: usize) {
+    for (from, to) in rows.zip(out.chunks_mut(row)) {
+        to[..wide].copy_from_slice(&from[..wide]);
     }
 }
 

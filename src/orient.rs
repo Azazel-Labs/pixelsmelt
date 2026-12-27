@@ -47,7 +47,7 @@ pub(crate) fn of_exif(exif: &[u8]) -> u8 {
 }
 
 /// Where the pixel shown at (`x`, `y`) is stored, in a picture stored `w` by `h` and shown in orientation `o`.
-fn stored_at(o: u8, w: usize, h: usize, x: usize, y: usize) -> (usize, usize) {
+fn stored_at(o: u8, w: isize, h: isize, x: isize, y: isize) -> (isize, isize) {
     match o {
         2 => (w - 1 - x, y),
         3 => (w - 1 - x, h - 1 - y),
@@ -94,10 +94,17 @@ fn turn_slice<const N: usize>(from: &[u8], to: &mut [u8], o: u8, w: usize, h: us
         }
         return;
     }
+    // Where pixels are stored goes by equal steps, along a row shown and from one row to the next.
+    let at = |x, y| {
+        let (x, y) = stored_at(o, w.cast_signed(), h.cast_signed(), x, y);
+        y * w.cast_signed() + x
+    };
+    let (start, across, down) = (at(0, 0), at(1, 0) - at(0, 0), at(0, 1) - at(0, 0));
     for (y, row) in to.chunks_exact_mut(ow).enumerate() {
-        for (x, p) in row.iter_mut().enumerate() {
-            let (sx, sy) = stored_at(o, w, h, x, y);
-            *p = from[sy * w + sx];
+        let mut at = start + down * y.cast_signed();
+        for p in row {
+            *p = from[at.cast_unsigned()];
+            at += across;
         }
     }
 }

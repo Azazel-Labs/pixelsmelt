@@ -137,17 +137,27 @@ impl Shape {
     /// Every part, in the order their bytes are.
     pub fn parts(&self) -> impl Iterator<Item = Part> + use<> {
         let s = *self;
-        (0..s.frames).flat_map(move |frame| {
-            (0..s.layers).flat_map(move |layer| {
-                (0..s.faces).flat_map(move |face| {
-                    (0..s.levels).map(move |level| Part {
-                        frame,
-                        layer,
-                        face,
-                        level,
-                    })
-                })
-            })
+        let mut next = s.has(Part::default()).then(Part::default);
+        std::iter::from_fn(move || {
+            let part = next?;
+            let mut p = part;
+            // As a clock's hands: once one has gone all the way round, the one before it moves.
+            let hands = [
+                (&mut p.level, s.levels),
+                (&mut p.face, s.faces),
+                (&mut p.layer, s.layers),
+                (&mut p.frame, s.frames),
+            ];
+            let mut more = false;
+            for (at, n) in hands {
+                more = *at + 1 < n;
+                *at = if more { *at + 1 } else { 0 };
+                if more {
+                    break;
+                }
+            }
+            next = more.then_some(p);
+            Some(part)
         })
     }
 }
@@ -175,6 +185,8 @@ mod tests {
             at = r.end;
         }
         assert_eq!(at as u64, shape.bytes(format));
+        assert_eq!(shape.parts().count(), 4 * 2 * 3 * 6);
+        assert_eq!(Shape { layers: 0, ..shape }.parts().count(), 0);
         assert_eq!(shape.level_size(1), (4, 2, 1));
         assert_eq!(shape.level_size(40), (1, 1, 1));
         assert_eq!(shape.full_levels(), 4);

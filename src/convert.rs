@@ -88,37 +88,16 @@ impl Number<4> for F32 {
     }
 }
 
-fn load_as<const N: usize, T: Number<N>>(channels: Channels, from: &[u8], to: &mut [Mid]) {
-    let v = from.as_chunks::<N>().0;
-    let g = |b: &[u8; N]| T::get(*b);
-    match channels {
-        Channels::Gray => {
-            for (o, v) in to.iter_mut().zip(v) {
-                let v = g(v);
-                *o = [v, v, v, 1.0];
-            }
-        }
-        Channels::GrayAlpha => {
-            for (o, [v, a]) in to.iter_mut().zip(v.as_chunks().0) {
-                let v = g(v);
-                *o = [v, v, v, g(a)];
-            }
-        }
-        Channels::Rg => {
-            for (o, [r, a]) in to.iter_mut().zip(v.as_chunks().0) {
-                *o = [g(r), g(a), 0.0, 1.0];
-            }
-        }
-        Channels::Rgb => {
-            for (o, [r, a, b]) in to.iter_mut().zip(v.as_chunks().0) {
-                *o = [g(r), g(a), g(b), 1.0];
-            }
-        }
-        Channels::Rgba => {
-            for (o, c) in to.iter_mut().zip(v.as_chunks::<4>().0) {
-                *o = c.map(|c| T::get(c));
-            }
-        }
+/// The numbers in some bytes.
+fn get<const N: usize, T: Number<N>>(from: &[u8], to: &mut [f32]) {
+    for (o, v) in to.iter_mut().zip(from.as_chunks().0) {
+        *o = T::get(*v);
+    }
+}
+
+fn put<const N: usize, T: Number<N>>(from: &[f32], to: &mut [u8]) {
+    for (o, v) in to.as_chunks_mut().0.iter_mut().zip(from) {
+        *o = T::put(*v);
     }
 }
 
@@ -130,56 +109,54 @@ fn luma([r, g, b, _]: Mid) -> f32 {
     if gray { r } else { 0.2126 * r + 0.7152 * g + 0.0722 * b }
 }
 
-fn store_as<const N: usize, T: Number<N>>(channels: Channels, from: &[Mid], to: &mut [u8]) {
-    let v = to.as_chunks_mut::<N>().0;
-    match channels {
-        Channels::Gray => {
-            for (o, m) in v.iter_mut().zip(from) {
-                *o = T::put(luma(*m));
-            }
-        }
-        Channels::GrayAlpha => {
-            for (o, m) in v.as_chunks_mut().0.iter_mut().zip(from) {
-                *o = [T::put(luma(*m)), T::put(m[3])];
-            }
-        }
-        Channels::Rg => {
-            for (o, m) in v.as_chunks_mut().0.iter_mut().zip(from) {
-                *o = [T::put(m[0]), T::put(m[1])];
-            }
-        }
-        Channels::Rgb => {
-            for (o, m) in v.as_chunks_mut().0.iter_mut().zip(from) {
-                *o = [T::put(m[0]), T::put(m[1]), T::put(m[2])];
-            }
-        }
-        Channels::Rgba => {
-            for (o, m) in v.as_chunks_mut().0.iter_mut().zip(from) {
-                *o = m.map(T::put);
-            }
-        }
-    }
-}
-
+/// Pixels of a format, as many as `to` has room for.
 fn load(channels: Channels, sample: Sample, from: &[u8], to: &mut [Mid]) {
+    // The numbers go where the pixels will, close together, and are then moved apart from the last on.
+    let n = channels.count();
+    let numbers = &mut to.as_flattened_mut()[..from.len() / sample.bytes()];
     match sample {
-        Sample::U8 => load_as::<1, U8>(channels, from, to),
-        Sample::U16 => load_as::<2, U16>(channels, from, to),
-        Sample::S8 => load_as::<1, S8>(channels, from, to),
-        Sample::S16 => load_as::<2, S16>(channels, from, to),
-        Sample::F16 => load_as::<2, F16>(channels, from, to),
-        Sample::F32 => load_as::<4, F32>(channels, from, to),
+        Sample::U8 => get::<1, U8>(from, numbers),
+        Sample::U16 => get::<2, U16>(from, numbers),
+        Sample::S8 => get::<1, S8>(from, numbers),
+        Sample::S16 => get::<2, S16>(from, numbers),
+        Sample::F16 => get::<2, F16>(from, numbers),
+        Sample::F32 => get::<4, F32>(from, numbers),
+    }
+    if n == 4 {
+        return;
+    }
+    for i in (0..numbers.len() / n).rev() {
+        let v = &to.as_flattened()[i * n..][..n];
+        to[i] = match *v {
+            [r, g, b] => [r, g, b, 1.0],
+            [r, g] if channels == Channels::Rg => [r, g, 0.0, 1.0],
+            [v, a] => [v, v, v, a],
+            _ => [v[0], v[0], v[0], 1.0],
+        };
     }
 }
 
-fn store(channels: Channels, sample: Sample, from: &[Mid], to: &mut [u8]) {
+/// Pixels as a format has them. It leaves nothing worth keeping in `from`.
+fn store(channels: Channels, sample: Sample, from: &mut [Mid], to: &mut [u8]) {
+    let n = channels.count();
+    if n < 4 {
+        for i in 0..from.len() {
+            let m = from[i];
+            let v = match channels {
+                Channels::Gray | Channels::GrayAlpha => [luma(m), m[3], 0.0],
+                _ => [m[0], m[1], m[2]],
+            };
+            from.as_flattened_mut()[i * n..][..n].copy_from_slice(&v[..n]);
+        }
+    }
+    let numbers = &from.as_flattened()[..to.len() / sample.bytes()];
     match sample {
-        Sample::U8 => store_as::<1, U8>(channels, from, to),
-        Sample::U16 => store_as::<2, U16>(channels, from, to),
-        Sample::S8 => store_as::<1, S8>(channels, from, to),
-        Sample::S16 => store_as::<2, S16>(channels, from, to),
-        Sample::F16 => store_as::<2, F16>(channels, from, to),
-        Sample::F32 => store_as::<4, F32>(channels, from, to),
+        Sample::U8 => put::<1, U8>(numbers, to),
+        Sample::U16 => put::<2, U16>(numbers, to),
+        Sample::S8 => put::<1, S8>(numbers, to),
+        Sample::S16 => put::<2, S16>(numbers, to),
+        Sample::F16 => put::<2, F16>(numbers, to),
+        Sample::F32 => put::<4, F32>(numbers, to),
     }
 }
 

@@ -98,5 +98,5 @@ fn error(e: DecodingError) -> Error {
         DecodingError::UnsupportedFeature(_) => ErrorKind::Unsupported,
         _ => ErrorKind::Corrupt,
     };
-    Error::caused(kind, "", e)
+    Error::new(kind, e.to_string())
 }

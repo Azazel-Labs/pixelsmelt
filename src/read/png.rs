@@ -92,7 +92,7 @@ fn error(e: DecodingError) -> Error {
         DecodingError::LimitsExceeded => ErrorKind::LimitExceeded,
         _ => ErrorKind::Corrupt,
     };
-    Error::caused(kind, "", e)
+    Error::new(kind, e.to_string())
 }
 
 /// Walks the chunks for what the decoder only says once it reaches each frame.
