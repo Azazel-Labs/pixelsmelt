@@ -68,6 +68,18 @@ fn thumbnail(bytes: &[u8], name: &str) -> pixelsmelt::Result<pixelsmelt::Image> 
 }
 ```
 
+An animation can be read a frame at a time, which takes the memory of one picture however long it is:
+
+```rust no_run
+fn play(gif: Vec<u8>) -> pixelsmelt::Result<()> {
+    let mut frames = pixelsmelt::frames(gif, "a.gif")?;
+    while let Some(image) = frames.next_frame() {
+        let pixels = image?.data();
+    }
+    Ok(())
+}
+```
+
 From the command line, `cargo run --example inspect -- in.dds` prints what a file holds, and
 `cargo run --example convert -- in.dds out.ktx2` converts one.
 

@@ -63,6 +63,11 @@ fn stored_at(o: u8, w: isize, h: isize, x: isize, y: isize) -> (isize, isize) {
 /// The plain pixels of `image` as orientation `o` shows them.
 pub(crate) fn turn(image: &Image, o: u8) -> Vec<u8> {
     let mut out = vec![0; image.data.len()];
+    turn_into(image, o, &mut out);
+    out
+}
+
+fn turn_into(image: &Image, o: u8, out: &mut [u8]) {
     let mut at = 0;
     for v in image.views() {
         let slice = v.slice_bytes();
@@ -82,7 +87,6 @@ pub(crate) fn turn(image: &Image, o: u8) -> Vec<u8> {
             at += slice;
         }
     }
-    out
 }
 
 fn turn_slice<const N: usize>(from: &[u8], to: &mut [u8], o: u8, w: usize, h: usize) {
@@ -110,6 +114,11 @@ fn turn_slice<const N: usize>(from: &[u8], to: &mut [u8], o: u8, w: usize, h: us
 }
 
 impl Image {
+    /// Its pixels made those of `stored` turned, in the room it has.
+    pub(crate) fn turn_from(&mut self, stored: &Self, o: u8) {
+        turn_into(stored, o, &mut self.data);
+    }
+
     /// The image turned or flipped as orientation `o` (1 to 8, numbered as EXIF does) says a stored picture is shown.
     /// Turned by its [`inverse`](inverse_orientation), it's back as it was.
     ///

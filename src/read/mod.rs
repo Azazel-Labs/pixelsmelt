@@ -5,6 +5,7 @@
 //! must agree on is in `docs/consistency.md`.
 #![allow(dead_code, reason = "which of these are used depends on the features")]
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::bytes::{self, some};
@@ -94,6 +95,35 @@ pub(crate) fn plan(kind: Kind, b: &[u8], options: Options) -> Result<Plan<'_>> {
         Vtf vtf "vtf",
         Astc astc "astc",
         Cube cube "cube",
+    }
+}
+
+/// An animation drawn a frame at a time on one canvas, which is zero to begin with.
+pub(crate) trait Reel: Send + Sync {
+    /// Draws the next frame over what's there, as the frame before left it. Whether all of it was in the file: once
+    /// that has ended or gone wrong, the last frame there was stays. An error when there never was one.
+    fn draw(&mut self, canvas: &mut [u8]) -> Result<bool>;
+
+    /// The last frame up to `n` that needs none before it, as far as can be told without drawing it.
+    fn fresh(&self, _n: u32) -> u32 {
+        0
+    }
+
+    /// Makes frame `n` the next, on a canvas that's zero again. It's one that [`fresh`](Self::fresh) gave, or 0.
+    fn jump(&mut self, n: u32) -> Result<()>;
+}
+
+/// The frames of a file one at a time, for the kinds that store them as changes to the one before.
+#[allow(unused_variables, reason = "with no features there's nothing to read")]
+pub(crate) fn reel(kind: Kind, bytes: &Arc<[u8]>, options: Options) -> Option<Result<Box<dyn Reel>>> {
+    match kind {
+        #[cfg(feature = "gif")]
+        Kind::Gif => Some(gif::reel(Arc::clone(bytes), options)),
+        #[cfg(feature = "png")]
+        Kind::Png => Some(png::reel(Arc::clone(bytes), options)),
+        #[cfg(feature = "webp")]
+        Kind::WebP => Some(webp::reel(Arc::clone(bytes), options)),
+        _ => None,
     }
 }
 

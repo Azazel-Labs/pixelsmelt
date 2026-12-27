@@ -3,36 +3,38 @@
 //! It was written for Ruin, because it's faster than the crates there are; most of that is in `lzw.rs`.
 
 use std::num::NonZeroU32;
+use std::ops::Range;
+use std::sync::Arc;
 
-use super::compose::{After, Canvas, Rect};
-use super::delay;
-use super::lzw::unpack;
+use super::compose::{After, Canvas, One, Rect};
+use super::lzw::{Words, unpack};
+use super::{Reel, delay};
 use crate::bytes::{can_make, size};
 use crate::error::{Result, bail, ensure};
 use crate::load::{Options, Pixels, Plan};
 use crate::{Animation, Color, Error, Format, Info, Shape};
 
 /// A frame as the file has it.
-struct Frame<'a> {
+struct Frame {
     left: usize,
     top: usize,
     width: usize,
     height: usize,
-    /// Its color table, or the one all frames share.
-    colors: &'a [u8],
+    /// Where its color table is in the file, or the one all frames share.
+    colors: Range<usize>,
     clear: Option<u8>,
     laced: bool,
     after: After,
-    /// Bits of a color number, and the sub-blocks of codes.
+    /// Bits of a color number, and where the sub-blocks of codes are.
     bits: u32,
-    data: &'a [u8],
+    data: Range<usize>,
 }
 
-struct File<'a> {
+struct File {
     width: usize,
     height: usize,
     colors: usize,
-    frames: Vec<Frame<'a>>,
+    frames: Vec<Frame>,
     delays: Vec<std::time::Duration>,
     plays: Option<NonZeroU32>,
     whole: bool,
@@ -53,11 +55,12 @@ pub(super) fn plan(b: &[u8], _: Options) -> Result<Plan<'_>> {
             declared: true,
         });
     }
-    Ok(Plan::new(info, move |want| pixels(&file, want, b.len())))
+    Ok(Plan::new(info, move |want| pixels(b, &file, want)))
 }
 
-fn read(b: &[u8]) -> Result<File<'_>> {
+fn read(b: &[u8]) -> Result<File> {
     let mut r = Reader(b);
+    let at = |r: &Reader<'_>| b.len() - r.0.len();
     ensure!(
         matches!(r.bytes(6)?, b"GIF87a" | b"GIF89a"),
         Corrupt,
@@ -66,7 +69,7 @@ fn read(b: &[u8]) -> Result<File<'_>> {
     let (mut width, mut height) = (r.u16()?, r.u16()?);
     let flags = r.u8()?;
     r.bytes(2)?;
-    let shared = r.colors(flags)?;
+    let shared = r.colors(flags)?.map(|n| at(&r) - n..at(&r));
     let mut file = File {
         width: 0,
         height: 0,
@@ -115,11 +118,12 @@ fn read(b: &[u8]) -> Result<File<'_>> {
             }
             let (left, top, w, h) = (r.u16()?, r.u16()?, r.u16()?, r.u16()?);
             let flags = r.u8()?;
-            let Some(colors) = r.colors(flags)?.or(shared) else {
+            let own = r.colors(flags)?.map(|n| at(&r) - n..at(&r));
+            let Some(colors) = own.or_else(|| shared.clone()) else {
                 bail!(Corrupt, "a frame with no colors");
             };
             let bits = u32::from(r.u8()?);
-            let start = r.0;
+            let start = at(&r);
             // A frame that's cut short is still a frame.
             let cut = r.blocks(|_| {}).is_err();
             if (width, height) == (0, 0) {
@@ -136,7 +140,7 @@ fn read(b: &[u8]) -> Result<File<'_>> {
                 laced: flags & 0x40 != 0,
                 after: std::mem::replace(&mut after, After::Keep),
                 bits,
-                data: &start[..start.len() - r.0.len()],
+                data: start..at(&r),
             });
             file.delays.push(delay(std::mem::take(&mut ms)));
             if cut { Err(Error::short()) } else { Ok(true) }
@@ -157,38 +161,74 @@ fn read(b: &[u8]) -> Result<File<'_>> {
     Ok(file)
 }
 
-fn pixels(file: &File<'_>, want: &Shape, len: usize) -> Result<Pixels> {
+fn pixels(b: &[u8], file: &File, want: &Shape) -> Result<Pixels> {
     let (w, h) = (file.width, file.height);
-    // A code of 9 bits or so makes 4096 pixels at most, of 4 bytes each.
-    can_make(w * h * 4, len, 16384)?;
+    check(b, file)?;
     let mut data = vec![0; size(want.bytes(Format::RGBA8))];
     let mut whole = file.whole || file.frames.len() > want.frames as usize;
     let mut canvas = Canvas::new(&mut data, w, h, 4);
-    let mut words = Box::new([(0, 0); 4096]);
-    let (mut codes, mut dots) = (Vec::new(), Vec::new());
+    let mut pen = Pen::new();
     for f in file.frames.iter().take(want.frames as usize) {
-        // The part of the frame that's on the canvas.
-        let across = f.width.min(w.saturating_sub(f.left));
-        let down = f.height.min(h.saturating_sub(f.top));
-        let rect = Rect(f.left.min(w), f.top.min(h), across, down);
-        let Some(out) = canvas.frame(rect, f.after) else { break };
+        let Some(out) = canvas.frame(f.rect(w, h), f.after) else {
+            break;
+        };
+        whole &= pen.draw(b, f, out, w);
+    }
+    Ok(Pixels { data, whole })
+}
+
+/// Refuses a file too short for the picture it claims.
+fn check(b: &[u8], file: &File) -> Result<()> {
+    // A code of 9 bits or so makes 4096 pixels at most, of 4 bytes each.
+    can_make(file.width * file.height * 4, b.len(), 16384)
+}
+
+impl Frame {
+    /// The part of it that's on a canvas `w` by `h`.
+    fn rect(&self, w: usize, h: usize) -> Rect {
+        let across = self.width.min(w.saturating_sub(self.left));
+        let down = self.height.min(h.saturating_sub(self.top));
+        Rect(self.left.min(w), self.top.min(h), across, down)
+    }
+}
+
+/// What drawing frames needs room for.
+struct Pen {
+    words: Box<Words>,
+    codes: Vec<u8>,
+    dots: Vec<u8>,
+}
+
+impl Pen {
+    fn new() -> Self {
+        Self {
+            words: Box::new([(0, 0); 4096]),
+            codes: Vec::new(),
+            dots: Vec::new(),
+        }
+    }
+
+    /// Draws frame `f` of file `b` on `out`, a canvas `w` wide. Whether all of its pixels were there.
+    fn draw(&mut self, b: &[u8], f: &Frame, out: &mut [u8], w: usize) -> bool {
+        let Self { words, codes, dots } = self;
+        let Rect(_, _, across, down) = f.rect(w, out.len() / (w * 4).max(1));
         if f.width == 0 || f.height == 0 {
-            continue;
+            return true;
         }
         codes.clear();
-        let mut r = Reader(f.data);
+        let mut r = Reader(&b[f.data.clone()]);
         while let Ok(n) = r.u8()
             && n > 0
         {
             let n = usize::from(n).min(r.0.len());
-            codes.extend_from_slice(r.bytes(n)?);
+            codes.extend_from_slice(r.bytes(n).unwrap_or_default());
         }
         let need = f.width * f.height;
-        let made = unpack::<false>(&codes, f.bits, need, &mut words, &mut dots);
-        whole &= made == need;
+        let made = unpack::<false>(codes, f.bits, need, words, dots);
+        let whole = made == need;
 
         let mut colors = [[0, 0, 0, 255]; 256];
-        for (c, t) in colors.iter_mut().zip(f.colors.as_chunks::<3>().0) {
+        for (c, t) in colors.iter_mut().zip(b[f.colors.clone()].as_chunks::<3>().0) {
             *c = [t[0], t[1], t[2], 255];
         }
         let mut rows = dots[..made].chunks(f.width);
@@ -211,7 +251,7 @@ fn pixels(file: &File<'_>, want: &Shape, len: usize) -> Result<Pixels> {
             }
         };
         if across == 0 {
-            continue;
+            return whole;
         }
         if f.laced {
             // Every 8th row, those halfway between, and so on.
@@ -222,8 +262,62 @@ fn pixels(file: &File<'_>, want: &Shape, len: usize) -> Result<Pixels> {
         } else {
             (0..f.height).for_each(&mut put);
         }
+        whole
     }
-    Ok(Pixels { data, whole })
+}
+
+/// The frames of a file, drawn one after another on one canvas.
+struct Film {
+    bytes: Arc<[u8]>,
+    file: File,
+    one: One,
+    pen: Pen,
+    next: usize,
+}
+
+pub(super) fn reel(bytes: Arc<[u8]>, _: Options) -> Result<Box<dyn Reel>> {
+    let file = read(&bytes)?;
+    check(&bytes, &file)?;
+    Ok(Box::new(Film {
+        one: One::new(file.width, 4),
+        pen: Pen::new(),
+        next: 0,
+        bytes,
+        file,
+    }))
+}
+
+impl Reel for Film {
+    fn draw(&mut self, out: &mut [u8]) -> Result<bool> {
+        let (w, h) = (self.file.width, self.file.height);
+        let Some(f) = self.file.frames.get(self.next) else {
+            return Ok(false);
+        };
+        self.next += 1;
+        self.one.frame(out, f.rect(w, h), f.after);
+        Ok(self.pen.draw(&self.bytes, f, out, w))
+    }
+
+    fn fresh(&self, n: u32) -> u32 {
+        let (w, h) = (self.file.width, self.file.height);
+        let frames = &self.file.frames;
+        let all = |f: &Frame| {
+            let Rect(x, y, across, down) = f.rect(w, h);
+            (x, y, across, down) == (0, 0, w, h)
+        };
+        let alone = |i: usize| {
+            // It covers everything and stays, or all there was before it is cleared.
+            let covers = |f: &Frame| f.clear.is_none() && f.after != After::Restore && all(f);
+            i == 0 || covers(&frames[i]) || frames[i - 1].after == After::Clear && all(&frames[i - 1])
+        };
+        (0..=n as usize).rev().find(|&i| alone(i)).unwrap_or(0) as u32
+    }
+
+    fn jump(&mut self, n: u32) -> Result<()> {
+        self.one.forget();
+        self.next = n as usize;
+        Ok(())
+    }
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -242,12 +336,12 @@ impl<'a> Reader<'a> {
         Ok(usize::from(u16::from_le_bytes([b[0], b[1]])))
     }
 
-    /// The color table a byte of flags says there is.
-    fn colors(&mut self, flags: u8) -> Result<Option<&'a [u8]>> {
+    /// Goes past the color table that a byte of flags says there is: how many bytes it has.
+    fn colors(&mut self, flags: u8) -> Result<Option<usize>> {
         if flags & 0x80 == 0 {
             return Ok(None);
         }
-        self.bytes(3 << ((flags & 7) + 1)).map(Some)
+        self.bytes(3 << ((flags & 7) + 1)).map(|t| Some(t.len()))
     }
 
     /// Goes past a run of sub-blocks, each given to `each`.

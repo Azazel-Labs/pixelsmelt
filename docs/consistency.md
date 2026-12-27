@@ -30,6 +30,8 @@ layer is. Readers here settle that, so code that works on an image from one kind
   say so are nearly all mistakes.
 - **`plays` is how many times to play it,** counting the first. `None` is for ever.
 - **Timing that a file doesn't give is a guess**, 100 ms, and `Animation::declared` is false.
+- **Frames read one at a time are the same,** byte for byte, in whatever order they're asked for and however damaged the
+  file is. Only `is_whole` is each frame's own there.
 
 ## Orientation
 
@@ -57,7 +59,7 @@ layer is. Readers here settle that, so code that works on an image from one kind
   checked.
 - **Nothing is allocated because a header asks for it.** A file has to be long enough to fill most of what it claims.
   `Loader::max_bytes` (2 GiB unless changed) limits the rest, which matters for animations: a small file can have
-  many whole frames.
+  many whole frames. `Loader::frames` holds one at a time, and there it limits that one.
 - **Nothing panics.** Tests cut and change files of every kind they have, thousands of times each.
 
 ## Errors

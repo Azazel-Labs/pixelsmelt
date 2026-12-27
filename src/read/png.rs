@@ -2,13 +2,14 @@
 //!
 //! The crate gives an animation's frames as the file has them; they're drawn whole here.
 
-use std::io::Cursor;
+use std::io::{BufRead, Cursor, Seek};
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 use png::{BitDepth, BlendOp, ColorType, Decoder, DecodingError, DisposeOp, Reader, Transformations};
 
-use super::compose::{After, Canvas, Rect};
-use super::delay;
+use super::compose::{After, Canvas, One, Rect};
+use super::{Reel, delay};
 use crate::bytes::{be16_to_native, can_make, size};
 use crate::error::Result;
 use crate::load::{Options, Pixels, Plan};
@@ -23,21 +24,9 @@ struct Timing {
 }
 
 pub(super) fn plan(b: &[u8], options: Options) -> Result<Plan<'_>> {
-    let mut decoder = Decoder::new(Cursor::new(b));
-    // Gray of less than 8 bits, palettes and the color that stands for clear all become 8-bit channels.
-    decoder.set_transformations(Transformations::EXPAND);
-    decoder.set_limits(png::Limits {
-        bytes: size(options.max_bytes),
-    });
-    let reader = decoder.read_info().map_err(error)?;
+    let reader = open(b, options)?;
     let head = reader.info();
-
-    let (color, depth) = reader.output_color_type();
-    let sample = if depth == BitDepth::Sixteen {
-        Sample::U16
-    } else {
-        Sample::U8
-    };
+    let (color, sample) = kind_of(&reader);
     let mut channels = match color {
         ColorType::Grayscale => Channels::Gray,
         ColorType::GrayscaleAlpha => Channels::GrayAlpha,
@@ -73,17 +62,44 @@ pub(super) fn plan(b: &[u8], options: Options) -> Result<Plan<'_>> {
             declared: true,
         });
     }
-    // The bytes the file must hold, which deflate makes at most 1032 of from each.
-    let stored = size(u64::from(head.height)).saturating_mul(head.raw_row_length());
     let len = b.len();
     Ok(Plan::new(info, move |want| {
-        can_make(stored, len, 1032)?;
+        check(&reader, len)?;
         if animated {
-            frames(reader, want, sample, timing.default_is_first)
+            frames(reader, want, timing.default_is_first)
         } else {
             still(reader, want, Format::Plain(channels, sample))
         }
     }))
+}
+
+fn open<B: AsRef<[u8]>>(b: B, options: Options) -> Result<Reader<Cursor<B>>> {
+    let mut decoder = Decoder::new(Cursor::new(b));
+    // Gray of less than 8 bits, palettes and the color that stands for clear all become 8-bit channels.
+    decoder.set_transformations(Transformations::EXPAND);
+    decoder.set_limits(png::Limits {
+        bytes: size(options.max_bytes),
+    });
+    decoder.read_info().map_err(error)
+}
+
+/// What a reader's pixels are.
+fn kind_of<R: BufRead + Seek>(reader: &Reader<R>) -> (ColorType, Sample) {
+    let (color, depth) = reader.output_color_type();
+    let sample = if depth == BitDepth::Sixteen {
+        Sample::U16
+    } else {
+        Sample::U8
+    };
+    (color, sample)
+}
+
+/// Refuses a file of `len` bytes that's too short for the picture it claims.
+fn check<R: BufRead + Seek>(reader: &Reader<R>, len: usize) -> Result<()> {
+    let head = reader.info();
+    // The bytes the file must hold, which deflate makes at most 1032 of from each.
+    let stored = size(u64::from(head.height)).saturating_mul(head.raw_row_length());
+    can_make(stored, len, 1032)
 }
 
 fn error(e: DecodingError) -> Error {
@@ -195,74 +211,181 @@ fn still(mut reader: Reader<Cursor<&[u8]>>, want: &Shape, format: Format) -> Res
     Ok(Pixels { data, whole })
 }
 
-fn frames(mut reader: Reader<Cursor<&[u8]>>, want: &Shape, sample: Sample, default_is_first: bool) -> Result<Pixels> {
+fn frames(reader: Reader<Cursor<&[u8]>>, want: &Shape, default_is_first: bool) -> Result<Pixels> {
     let (w, h) = (want.width as usize, want.height as usize);
-    let (color, _) = reader.output_color_type();
-    let from = color.samples() * sample.bytes();
-    let to = 4 * sample.bytes();
-    let mut data = vec![0; size(want.bytes(Format::Plain(Channels::Rgba, sample)))];
-    let mut one = vec![
-        0;
-        reader
-            .output_buffer_size()
-            .ok_or_else(|| error(DecodingError::LimitsExceeded))?
-    ];
-    let laced = reader.info().interlaced;
-    if !default_is_first {
-        reader.next_frame(&mut one).map_err(error)?;
-    }
+    let mut pen = Pen::new(reader, default_is_first)?;
+    let to = 4 * pen.sample.bytes();
+    let mut data = vec![0; size(want.bytes(Format::Plain(Channels::Rgba, pen.sample)))];
     let mut canvas = Canvas::new(&mut data, w, h, to);
     for i in 0..want.frames {
-        // A frame cut short is drawn as far as it goes.
-        one.fill(0);
-        let result = reader.next_frame(&mut one);
-        let failed = result.is_err();
-        if let Err(e) = result
-            && i == 0
-            && one.iter().all(|&b| b == 0)
-        {
-            return Err(error(e));
+        let read = pen.read(i == 0)?;
+        if let Some((rect, after)) = read.shown {
+            let Some(out) = canvas.frame(rect, after) else { break };
+            pen.draw(rect, out);
         }
-        let Some(f) = reader.info().frame_control else { break };
-        let (x, y, fw, fh) = (
-            f.x_offset as usize,
-            f.y_offset as usize,
-            f.width as usize,
-            f.height as usize,
-        );
-        // The decoder checks this.
-        if failed && one.iter().all(|&b| b == 0) || x + fw > w || y + fh > h {
-            canvas.hold();
-            return Ok(Pixels { data, whole: false });
-        }
-        let after = match f.dispose_op {
-            DisposeOp::None => After::Keep,
-            DisposeOp::Background => After::Clear,
-            DisposeOp::Previous => After::Restore,
-        };
-        let Some(out) = canvas.frame(Rect(x, y, fw, fh), after) else {
-            break;
-        };
-        let across = if laced { w } else { fw } * from;
-        let over = f.blend_op == BlendOp::Over;
-        for (src, dst) in one
-            .chunks_exact(across)
-            .zip(out.chunks_exact_mut(w * to).skip(y))
-            .take(fh)
-        {
-            let (src, dst) = (&src[..fw * from], &mut dst[x * to..(x + fw) * to]);
-            if sample == Sample::U16 {
-                draw16(color, src, dst, over);
-            } else {
-                draw8(color, src, dst, over);
-            }
-        }
-        if failed {
+        if !read.whole {
             canvas.hold();
             return Ok(Pixels { data, whole: false });
         }
     }
     Ok(Pixels { data, whole: true })
+}
+
+/// A frame just read: which part of the canvas it's for and what happens to it later, if there's anything of it to
+/// show, and whether all of it was there.
+struct Read {
+    shown: Option<(Rect, After)>,
+    whole: bool,
+}
+
+/// Reads an animation's frames and draws them.
+struct Pen<R: BufRead + Seek> {
+    reader: Reader<R>,
+    color: ColorType,
+    sample: Sample,
+    /// The frame's own pixels.
+    one: Vec<u8>,
+    over: bool,
+}
+
+impl<R: BufRead + Seek> Pen<R> {
+    fn new(mut reader: Reader<R>, default_is_first: bool) -> Result<Self> {
+        let (color, sample) = kind_of(&reader);
+        let len = reader
+            .output_buffer_size()
+            .ok_or_else(|| error(DecodingError::LimitsExceeded))?;
+        let mut one = vec![0; len];
+        if !default_is_first {
+            reader.next_frame(&mut one).map_err(error)?;
+        }
+        Ok(Self {
+            reader,
+            color,
+            sample,
+            one,
+            over: false,
+        })
+    }
+
+    /// Reads the next frame. It's an error when nothing of the `first` is there.
+    fn read(&mut self, first: bool) -> Result<Read> {
+        // A frame cut short is drawn as far as it goes.
+        self.one.fill(0);
+        let result = self.reader.next_frame(&mut self.one);
+        let whole = result.is_ok();
+        let nothing = !whole && self.one.iter().all(|&b| b == 0);
+        if let Err(e) = result
+            && first
+            && nothing
+        {
+            return Err(error(e));
+        }
+        let head = self.reader.info();
+        let (w, h) = (head.width as usize, head.height as usize);
+        let rect = head.frame_control.map(|f| {
+            let rect = Rect(
+                f.x_offset as usize,
+                f.y_offset as usize,
+                f.width as usize,
+                f.height as usize,
+            );
+            (f, rect)
+        });
+        let Some((f, rect)) = rect.filter(|&(_, Rect(x, y, fw, fh))| {
+            // The decoder checks this.
+            !nothing && x + fw <= w && y + fh <= h
+        }) else {
+            return Ok(Read {
+                shown: None,
+                whole: false,
+            });
+        };
+        self.over = f.blend_op == BlendOp::Over;
+        let after = match f.dispose_op {
+            DisposeOp::None => After::Keep,
+            DisposeOp::Background => After::Clear,
+            DisposeOp::Previous => After::Restore,
+        };
+        Ok(Read {
+            shown: Some((rect, after)),
+            whole,
+        })
+    }
+
+    /// Draws the frame just read on a canvas.
+    fn draw(&self, Rect(x, y, fw, fh): Rect, out: &mut [u8]) {
+        let head = self.reader.info();
+        let w = head.width as usize;
+        let from = self.color.samples() * self.sample.bytes();
+        let to = 4 * self.sample.bytes();
+        let across = if head.interlaced { w } else { fw } * from;
+        for (src, dst) in self
+            .one
+            .chunks_exact(across)
+            .zip(out.chunks_exact_mut(w * to).skip(y))
+            .take(fh)
+        {
+            let (src, dst) = (&src[..fw * from], &mut dst[x * to..(x + fw) * to]);
+            if self.sample == Sample::U16 {
+                draw16(self.color, src, dst, self.over);
+            } else {
+                draw8(self.color, src, dst, self.over);
+            }
+        }
+    }
+}
+
+/// The frames of a file, drawn one after another on one canvas.
+struct Film {
+    bytes: Arc<[u8]>,
+    options: Options,
+    default_is_first: bool,
+    pen: Pen<Cursor<Arc<[u8]>>>,
+    one: One,
+    /// Whether there has been a frame, and whether there'll be no more.
+    begun: bool,
+    ended: bool,
+}
+
+pub(super) fn reel(bytes: Arc<[u8]>, options: Options) -> Result<Box<dyn Reel>> {
+    let reader = open(Arc::clone(&bytes), options)?;
+    check(&reader, bytes.len())?;
+    let width = reader.info().width as usize;
+    let default_is_first = read_timing(&bytes).default_is_first;
+    let pen = Pen::new(reader, default_is_first)?;
+    Ok(Box::new(Film {
+        one: One::new(width, 4 * pen.sample.bytes()),
+        bytes,
+        options,
+        default_is_first,
+        pen,
+        begun: false,
+        ended: false,
+    }))
+}
+
+impl Reel for Film {
+    fn draw(&mut self, canvas: &mut [u8]) -> Result<bool> {
+        if self.ended {
+            return Ok(false);
+        }
+        let read = self.pen.read(!self.begun)?;
+        self.begun = true;
+        self.ended = !read.whole;
+        if let Some((rect, after)) = read.shown {
+            self.one.frame(canvas, rect, after);
+            self.pen.draw(rect, canvas);
+        }
+        Ok(read.whole)
+    }
+
+    fn jump(&mut self, _: u32) -> Result<()> {
+        let reader = open(Arc::clone(&self.bytes), self.options)?;
+        self.pen = Pen::new(reader, self.default_is_first)?;
+        self.one.forget();
+        (self.begun, self.ended) = (false, false);
+        Ok(())
+    }
 }
 
 /// Draws a row of 8-bit pixels of any kind onto RGBA.

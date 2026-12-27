@@ -1,8 +1,10 @@
 //! Reading images: [`read`], [`probe`], and [`Loader`] for anything out of the ordinary.
 
+use std::sync::Arc;
+
 use crate::bytes::size;
 use crate::error::{Result, bail, ensure};
-use crate::{Error, ErrorKind, Image, Info, Kind, Shape, read as readers};
+use crate::{Error, ErrorKind, Frames, Image, Info, Kind, Shape, read as readers};
 
 /// Reads images, with settings. [`read`] and [`open`](crate::open) are this with none changed.
 #[derive(Debug, Clone)]
@@ -179,6 +181,37 @@ impl Loader {
         Ok(self.shown(plan.info))
     }
 
+    /// The frames of an image one at a time, so that a long animation takes the memory of one picture rather than of
+    /// every frame. Each is what [`read`](Self::read) has for it: see [`Frames`].
+    ///
+    /// Where frames are stored as changes to the one before (GIF, PNG and WebP), [`max_bytes`](Self::max_bytes) is the
+    /// limit for one of them, so animations can be opened that [`read`](Self::read) and [`probe`](Self::probe) refuse.
+    /// Any other image is read whole here.
+    ///
+    /// # Errors
+    ///
+    /// As [`read`](Self::read)'s, but for what's only found among the pixels of those three.
+    pub fn frames(&self, bytes: impl Into<Arc<[u8]>>, name: &str) -> Result<Frames> {
+        let bytes = bytes.into();
+        let kind = self.kind_of(&bytes, name)?;
+        self.frames_of(&bytes, kind).map_err(|e| e.reading(kind))
+    }
+
+    fn frames_of(&self, bytes: &Arc<[u8]>, kind: Kind) -> Result<Frames> {
+        let info = self.trimmed(readers::plan(kind, bytes, self.options())?.info, kind)?;
+        if info.shape.frames > 1 {
+            let mut one = info.clone();
+            one.cut_from = info.cut_from.or(Some(info.shape));
+            one.shape.frames = 1;
+            one.animation = None;
+            self.allow(&one)?;
+            if let Some(reel) = readers::reel(kind, bytes, self.options()) {
+                return Ok(Frames::drawn(reel?, self.shown(info), one.clone(), self.shown(one)));
+            }
+        }
+        self.image(bytes, kind).map(Frames::whole)
+    }
+
     /// [`read`](Self::read) for a file on disk.
     ///
     /// # Errors
@@ -210,13 +243,22 @@ impl Loader {
         bail!(UnknownFormat, "not an image of a kind that's read")
     }
 
-    fn plan<'a>(&self, bytes: &'a [u8], kind: Kind) -> Result<Plan<'a>> {
-        let options = Options {
+    fn options(&self) -> Options {
+        Options {
             page: self.page,
             max_bytes: self.max_bytes,
-        };
-        let mut plan = readers::plan(kind, bytes, options)?;
-        let info = &mut plan.info;
+        }
+    }
+
+    fn plan<'a>(&self, bytes: &'a [u8], kind: Kind) -> Result<Plan<'a>> {
+        let mut plan = readers::plan(kind, bytes, self.options())?;
+        plan.info = self.trimmed(plan.info, kind)?;
+        self.allow(&plan.info)?;
+        Ok(plan)
+    }
+
+    /// What a reader says of a file, checked, with only what's kept.
+    fn trimmed(&self, mut info: Info, kind: Kind) -> Result<Info> {
         info.kind = Some(kind);
         let s = info.shape;
         let sizes = [s.width, s.height, s.depth, s.levels, s.frames, s.layers, s.faces];
@@ -234,6 +276,12 @@ impl Loader {
         if info.shape.frames < 2 {
             info.animation = None;
         }
+        Ok(info)
+    }
+
+    /// Refuses what takes more than the limit.
+    fn allow(&self, info: &Info) -> Result<()> {
+        let s = info.shape;
         let need = info.bytes();
         ensure!(
             need <= self.max_bytes && isize::try_from(need).is_ok(),
@@ -243,7 +291,7 @@ impl Loader {
             s.height,
             self.max_bytes
         );
-        Ok(plan)
+        Ok(())
     }
 
     /// `info` as the image has it once turned upright, if it will be.
@@ -307,6 +355,25 @@ fn with_file<T>(path: &std::path::Path, then: impl FnOnce(&[u8], &str) -> Result
 /// As [`Loader::read`]'s.
 pub fn read(bytes: &[u8], name: &str) -> Result<Image> {
     Loader::new().read(bytes, name)
+}
+
+/// Reads an image's frames one at a time, holding one picture rather than all of them.
+///
+/// ```
+/// let gif = include_bytes!("../tests/files/two.gif");
+/// let mut frames = pixelsmelt::frames(&gif[..], "two.gif")?;
+/// assert_eq!(frames.info().animation.as_ref().unwrap().delays.len(), 2);
+/// while let Some(image) = frames.next_frame() {
+///     assert_eq!(image?.data().len(), 4 * 4 * 4);
+/// }
+/// # Ok::<(), pixelsmelt::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// As [`Loader::frames`]'s.
+pub fn frames(bytes: impl Into<Arc<[u8]>>, name: &str) -> Result<Frames> {
+    Loader::new().frames(bytes, name)
 }
 
 /// What an image is, without reading its pixels.

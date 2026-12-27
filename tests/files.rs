@@ -1,6 +1,7 @@
 //! Whole files: ones other libraries wrote, ones mipple split, and ones that are damaged.
 
 use std::io::Cursor;
+use std::num::NonZeroU32;
 
 use image::{DynamicImage, ImageFormat};
 use pixelsmelt::{Block, Channels, ErrorKind, Format, Image, Info, Keep, Loader, Sample, Shape};
@@ -90,6 +91,7 @@ fn files() -> Vec<(String, Vec<u8>)> {
     };
     out.push(("squeezed.ktx2".into(), cube.to_ktx2_with(&options).unwrap()));
     out.push(("volume.dds".into(), dds(16, 8)));
+    out.extend(films());
     for entry in std::fs::read_dir("tests/files/mipple").unwrap() {
         let path = entry.unwrap().path();
         out.push((
@@ -98,6 +100,178 @@ fn files() -> Vec<(String, Vec<u8>)> {
         ));
     }
     out
+}
+
+/// A frame to be drawn on what's there: where, what it does with it, and its red values, 0 for clear.
+struct Step {
+    rect: [u32; 4],
+    /// 0 keeps it for the next, 1 clears its part and 2 puts back what was there.
+    after: u8,
+    over: bool,
+    reds: Vec<u8>,
+}
+
+impl Step {
+    fn rgba(&self) -> Vec<u8> {
+        let dot = |&r: &u8| [r, r / 2, 9, if r == 0 { 0 } else { 255 - r % 4 * 50 }];
+        self.reds.iter().flat_map(dot).collect()
+    }
+}
+
+/// How large the pictures of [`films`] are.
+const FILM: (u32, u32) = (24, 18);
+
+/// Animations with every way of drawing one frame over another, in all three kinds that have them.
+fn films() -> Vec<(String, Vec<u8>)> {
+    let (w, h) = FILM;
+    let mut seed = 0x2545_F491u32;
+    let mut random = |n: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed % n
+    };
+    let mut steps = Vec::new();
+    for i in 0..14 {
+        // Some of them cover everything, and WebP has only even places.
+        let (x, y) = if i % 4 == 0 {
+            (0, 0)
+        } else {
+            (random(w / 2) & !1, random(h / 2) & !1)
+        };
+        let (fw, fh) = if i % 4 == 0 {
+            (w, h)
+        } else {
+            (1 + random(w - x), 1 + random(h - y))
+        };
+        let holes = i % 3 == 0;
+        steps.push(Step {
+            rect: [x, y, fw, fh],
+            after: random(3) as u8,
+            over: random(2) == 0,
+            reds: (0..fw * fh)
+                .map(|_| {
+                    if holes && random(3) == 0 {
+                        0
+                    } else {
+                        1 + random(31) as u8
+                    }
+                })
+                .collect(),
+        });
+    }
+    vec![
+        ("film.gif".into(), gif(&steps)),
+        ("film.png".into(), apng(&steps)),
+        ("film.webp".into(), webp(&steps, false)),
+        ("turned.webp".into(), webp(&steps, true)),
+    ]
+}
+
+fn gif(steps: &[Step]) -> Vec<u8> {
+    let mut out = b"GIF89a".to_vec();
+    out.extend([FILM.0 as u8, 0, FILM.1 as u8, 0, 0x84, 0, 0]);
+    out.extend((0..32).flat_map(|i| [i, i / 2, 9]));
+    out.extend(b"\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00");
+    for s in steps {
+        let clear = u8::from(s.reds.contains(&0));
+        out.extend([0x21, 0xF9, 4, (s.after + 1) << 2 | clear, 4, 0, 0, 0, 0x2C]);
+        out.extend(s.rect.iter().flat_map(|&v| [v as u8, 0]));
+        out.extend([0, 5]);
+        // Codes of 6 bits, with the table begun again before they'd be longer.
+        let mut codes: Vec<u32> = Vec::new();
+        for run in s.reds.chunks(24) {
+            codes.push(32);
+            codes.extend(run.iter().map(|&r| u32::from(r)));
+        }
+        codes.push(33);
+        let mut packed = vec![0u8; (codes.len() * 6).div_ceil(8)];
+        for (i, code) in codes.iter().enumerate() {
+            for bit in (0..6).filter(|b| code >> b & 1 != 0) {
+                packed[(i * 6 + bit) / 8] |= 1 << ((i * 6 + bit) % 8);
+            }
+        }
+        for block in packed.chunks(255) {
+            out.push(block.len() as u8);
+            out.extend(block);
+        }
+        out.push(0);
+    }
+    out.push(0x3B);
+    out
+}
+
+fn apng(steps: &[Step]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, FILM.0, FILM.1);
+    e.set_color(png::ColorType::Rgba);
+    e.set_animated(steps.len() as u32, 0).unwrap();
+    e.set_frame_delay(1, 20).unwrap();
+    let mut file = e.write_header().unwrap();
+    for s in steps {
+        let [x, y, w, h] = s.rect;
+        // Each is checked against the other as it is.
+        file.set_frame_position(0, 0).unwrap();
+        file.set_frame_dimension(w, h).unwrap();
+        file.set_frame_position(x, y).unwrap();
+        file.set_dispose_op(match s.after {
+            0 => png::DisposeOp::None,
+            1 => png::DisposeOp::Background,
+            _ => png::DisposeOp::Previous,
+        })
+        .unwrap();
+        file.set_blend_op(if s.over {
+            png::BlendOp::Over
+        } else {
+            png::BlendOp::Source
+        })
+        .unwrap();
+        file.write_image_data(&s.rgba()).unwrap();
+    }
+    file.finish().unwrap();
+    out
+}
+
+/// With the pictures stored on their side when `turned`.
+fn webp(steps: &[Step], turned: bool) -> Vec<u8> {
+    let chunk = |name: &[u8; 4], data: &[u8]| {
+        let mut out = name.to_vec();
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        out.resize(out.len().next_multiple_of(2), 0);
+        out
+    };
+    let three = |v: u32| v.to_le_bytes()[..3].to_vec();
+    let mut body = b"WEBP".to_vec();
+    let flags = 0x12 | if turned { 8 } else { 0 };
+    body.extend(chunk(
+        b"VP8X",
+        &[vec![flags, 0, 0, 0], three(FILM.0 - 1), three(FILM.1 - 1)].concat(),
+    ));
+    body.extend(chunk(b"ANIM", &[0; 6]));
+    for s in steps {
+        let [x, y, w, h] = s.rect;
+        let still = image::RgbaImage::from_raw(w, h, s.rgba()).unwrap();
+        let still = encode(&DynamicImage::ImageRgba8(still), ImageFormat::WebP);
+        let how = u8::from(s.after == 1) | if s.over { 0 } else { 2 };
+        let head = [
+            three(x / 2),
+            three(y / 2),
+            three(w - 1),
+            three(h - 1),
+            three(50),
+            vec![how],
+        ]
+        .concat();
+        body.extend(chunk(b"ANMF", &[&head, &still[12..]].concat()));
+    }
+    if turned {
+        body.extend(chunk(
+            b"EXIF",
+            b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0",
+        ));
+    }
+    chunk(b"RIFF", &body)
 }
 
 /// A BC7 DDS with mipmaps, as `ddsfile` writes one.
@@ -342,6 +516,7 @@ fn damage_never_panics() {
                 Ok(image) => assert_eq!(image.data().len() as u64, image.info().bytes()),
                 Err(e) => assert_ne!(e.kind(), ErrorKind::Invalid, "{name}: {e}"),
             }
+            one_at_a_time(&loader, &file[..n], &name, &mut random);
         }
         for i in 0..1500 {
             let mut bad = file.clone();
@@ -358,7 +533,115 @@ fn damage_never_panics() {
                 assert_eq!(&info, image.info(), "{name}");
                 assert_eq!(image.data().len() as u64, info.bytes(), "{name}");
             }
+            one_at_a_time(&loader, &bad, &name, &mut random);
         }
+    }
+}
+
+/// Checks that a file's frames, drawn one at a time and in any order, are the ones that reading it gives.
+fn one_at_a_time(loader: &Loader, file: &[u8], name: &str, random: &mut impl FnMut(usize) -> usize) {
+    let frames = loader.frames(file, name);
+    let all = match loader.read(file, name) {
+        Ok(all) => all,
+        // Every frame may be too much where each isn't.
+        Err(e) if e.kind() == ErrorKind::LimitExceeded => return,
+        Err(e) => {
+            let theirs = match frames {
+                Err(e) => e,
+                Ok(mut frames) => {
+                    let e = frames.next_frame().unwrap().unwrap_err();
+                    assert!(frames.next_frame().is_none(), "{name}");
+                    e
+                }
+            };
+            assert_eq!(e.to_string(), theirs.to_string(), "{name}");
+            return;
+        }
+    };
+    let mut frames = frames.unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(frames.info(), all.info(), "{name}");
+    let n = all.shape().frames as usize;
+    let one = all.data().len() / n;
+    let check = |frames: &mut pixelsmelt::Frames, i: usize| {
+        assert_eq!(frames.position() as usize, i);
+        let image = frames.next_frame().unwrap().unwrap();
+        assert_eq!(image.info().bytes(), one as u64);
+        assert!(image.is_whole() || !all.is_whole(), "{name} frame {i}");
+        assert!(image.data() == &all.data()[i * one..(i + 1) * one], "{name} frame {i}");
+    };
+    for i in 0..n {
+        check(&mut frames, i);
+    }
+    assert!(frames.next_frame().is_none());
+    if n > 1 {
+        for _ in 0..8 {
+            let i = random(n);
+            frames.seek(i as u32);
+            check(&mut frames, i);
+            if i + 1 < n {
+                check(&mut frames, i + 1);
+            }
+        }
+        frames.seek(n as u32);
+        assert!(frames.next_frame().is_none());
+    }
+}
+
+#[test]
+fn frames_one_at_a_time_are_those_read() {
+    let mut seed = 9usize;
+    let mut random = |n: usize| {
+        seed = seed * 48271 % 0x7FFF_FFFF;
+        seed % n
+    };
+    for (name, file) in files() {
+        for keep in [Keep::ALL, Keep::FIRST] {
+            for upright in [true, false] {
+                let loader = Loader::new().keep(keep).upright(upright);
+                one_at_a_time(&loader, &file, &name, &mut random);
+            }
+        }
+    }
+    // They differ, so there was something to get wrong, and a turned one is turned.
+    for (name, file) in films() {
+        let all = pixelsmelt::read(&file, &name).unwrap();
+        let (w, h) = if name == "turned.webp" { (FILM.1, FILM.0) } else { FILM };
+        assert_eq!(
+            all.shape(),
+            Shape {
+                frames: 14,
+                ..Shape::flat(w, h)
+            },
+            "{name}"
+        );
+        let pictures: std::collections::HashSet<&[u8]> = all.data().chunks((w * h * 4) as usize).collect();
+        assert_eq!(pictures.len(), 14, "{name}");
+        let a = all.info().animation.clone().unwrap();
+        assert_eq!(
+            (a.delays[3].as_millis(), a.plays),
+            (if name == "film.gif" { 40 } else { 50 }, None::<NonZeroU32>)
+        );
+    }
+}
+
+/// The limit is for what's held at once: a picture, not every frame.
+#[test]
+fn a_long_animation_needs_room_for_one_picture() {
+    fn anywhere<T: Send + Sync>(_: &T) {}
+    let one = u64::from(FILM.0 * FILM.1 * 4);
+    for (name, file) in films() {
+        let loader = Loader::new().max_bytes(one * 4);
+        assert_eq!(loader.probe(&file, &name).unwrap_err().kind(), ErrorKind::LimitExceeded);
+        let mut frames = loader.frames(file.clone(), &name).unwrap();
+        anywhere(&frames);
+        let mut n = 0;
+        while let Some(image) = frames.next_frame() {
+            assert_eq!(image.unwrap().data().len() as u64, one);
+            n += 1;
+        }
+        assert_eq!(n, 14);
+        let less = Loader::new().max_bytes(one - 1).frames(file, &name);
+        assert_eq!(less.unwrap_err().kind(), ErrorKind::LimitExceeded);
     }
 }
 

@@ -27,6 +27,34 @@ whether a cutout is enough or it has to be blended.
 
 `info.animation` has the delays, and `frame_at(time)` says which frame to show.
 
+## A frame at a time
+
+`read` has every frame of an animation as a whole picture, which for a long one is a lot of memory. `frames(bytes, name)`
+draws them one after another on the same picture instead, and lends it:
+
+```rust no_run
+fn play(bytes: Vec<u8>) -> pixelsmelt::Result<()> {
+    let mut frames = pixelsmelt::frames(bytes, "a.gif")?;
+    let delays = frames.info().animation.as_ref().map_or(vec![], |a| a.delays.clone());
+    while let Some(image) = frames.next_frame() {
+        show(image?.data());
+    }
+    // To play it again, or to go anywhere else in it.
+    frames.seek(0);
+    Ok(())
+}
+
+fn show(pixels: &[u8]) {}
+```
+
+It holds the file, that picture, and little more for a GIF. PNG and WebP hold about one more picture. The next frame
+is quick to get. Going back starts from the first again and draws all up to the one wanted, except in a GIF, where it
+starts from the last frame that covers everything.
+
+`max_bytes` is for one picture here, so animations can be played that `read` and `probe` refuse. The first frame can be
+an error, where `read` gives one, and a file damaged later repeats its last good frame. A still image is one frame.
+Textures with frames (DDS, KTX2 and VTF) are read whole.
+
 ## Changing it
 
 | Call | Gives |

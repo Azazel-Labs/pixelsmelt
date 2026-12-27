@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- `frames` and `Loader::frames` read an animation a frame at a time. A GIF of a thousand frames takes the memory of one
+  picture and its file, rather than of a thousand pictures. `Frames::seek` goes to any of them.
+
 ## 0.1.4
 
 - A few bytes that claim to be a large bitmap, TIFF or Photoshop file of less than 8 bits a pixel are refused before any

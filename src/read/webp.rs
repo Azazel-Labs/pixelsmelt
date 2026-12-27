@@ -2,18 +2,18 @@
 
 use std::io::Cursor;
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 use image_webp::{DecodingError, LoopCount, WebPDecoder};
 
-use super::delay;
+use super::{Reel, delay};
 use crate::bytes::size;
 use crate::error::Result;
 use crate::load::{Options, Pixels, Plan};
 use crate::{Animation, Color, Error, ErrorKind, Format, Info, Shape};
 
 pub(super) fn plan(b: &[u8], options: Options) -> Result<Plan<'_>> {
-    let mut decoder = WebPDecoder::new(Cursor::new(b)).map_err(error)?;
-    decoder.set_memory_limit(size(options.max_bytes));
+    let mut decoder = open(b, options)?;
     let (w, h) = decoder.dimensions();
     let mut shape = Shape::flat(w, h);
     let animated = decoder.is_animated();
@@ -73,6 +73,53 @@ pub(super) fn plan(b: &[u8], options: Options) -> Result<Plan<'_>> {
         }
         Ok(Pixels { data, whole: true })
     }))
+}
+
+fn open<B: AsRef<[u8]>>(b: B, options: Options) -> Result<WebPDecoder<Cursor<B>>> {
+    let mut decoder = WebPDecoder::new(Cursor::new(b)).map_err(error)?;
+    decoder.set_memory_limit(size(options.max_bytes));
+    Ok(decoder)
+}
+
+/// The frames of a file, one after another. The decoder has a canvas of its own that they're drawn on.
+struct Film {
+    decoder: WebPDecoder<Cursor<Arc<[u8]>>>,
+    /// Whether there has been a frame, and whether there'll be no more.
+    begun: bool,
+    ended: bool,
+}
+
+pub(super) fn reel(bytes: Arc<[u8]>, options: Options) -> Result<Box<dyn Reel>> {
+    Ok(Box::new(Film {
+        decoder: open(bytes, options)?,
+        begun: false,
+        ended: false,
+    }))
+}
+
+impl Reel for Film {
+    fn draw(&mut self, canvas: &mut [u8]) -> Result<bool> {
+        if self.ended {
+            return Ok(false);
+        }
+        match self.decoder.read_frame(canvas) {
+            Ok(_) => {
+                self.begun = true;
+                Ok(true)
+            }
+            Err(e) if !self.begun => Err(error(e)),
+            Err(_) => {
+                self.ended = true;
+                Ok(false)
+            }
+        }
+    }
+
+    fn jump(&mut self, _: u32) -> Result<()> {
+        self.decoder.reset_animation();
+        (self.begun, self.ended) = (false, false);
+        Ok(())
+    }
 }
 
 /// How long each frame is shown, which the decoder only says as it reads one.
