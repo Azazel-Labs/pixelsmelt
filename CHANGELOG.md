@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
 
 - A few bytes that claim to be a large bitmap, TIFF or Photoshop file of less than 8 bits a pixel are refused before any
   room is made for it. Up to eight times too much was allowed.
