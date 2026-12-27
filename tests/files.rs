@@ -84,6 +84,11 @@ fn files() -> Vec<(String, Vec<u8>)> {
     let two = pixelsmelt::read(&out[out.len() - 3].1, "").unwrap();
     out.push(("two.ktx2".into(), two.to_ktx2().unwrap()));
     out.push(("two.png".into(), two.to_png().unwrap()));
+    let options = pixelsmelt::Ktx2Options {
+        zstd: Some(&squeezed),
+        ..Default::default()
+    };
+    out.push(("squeezed.ktx2".into(), cube.to_ktx2_with(&options).unwrap()));
     out.push(("volume.dds".into(), dds(16, 8)));
     for entry in std::fs::read_dir("tests/files/mipple").unwrap() {
         let path = entry.unwrap().path();
@@ -251,6 +256,30 @@ fn stored(data: &[u8]) -> Vec<u8> {
         out.extend(c);
     }
     out
+}
+
+/// Zstandard data that is compressed, and has room for a checksum at its end. The checksum is wrong.
+fn squeezed(data: &[u8]) -> Vec<u8> {
+    let mut out = ruzstd::encoding::compress_to_vec(data, ruzstd::encoding::CompressionLevel::Fastest);
+    out[4] |= 4;
+    out.extend([0; 4]);
+    out
+}
+
+/// Checksums are passed over: a level is what its data makes.
+#[test]
+fn compressed_with_a_checksum() {
+    let info = Info::new(Format::Block(Block::Bc1), Shape::flat(256, 256));
+    let data: Vec<u8> = (0..info.bytes()).map(|i| (i / 8 % 40) as u8).collect();
+    let image = Image::new(info, data).unwrap();
+    let options = pixelsmelt::Ktx2Options {
+        zstd: Some(&squeezed),
+        ..Default::default()
+    };
+    let file = image.to_ktx2_with(&options).unwrap();
+    assert!(file.len() < image.data().len() / 4, "{}", file.len());
+    let back = pixelsmelt::read(&file, "").unwrap();
+    assert!(back.is_whole() && back.data() == image.data());
 }
 
 #[test]

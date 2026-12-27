@@ -53,7 +53,8 @@ layer is. Readers here settle that, so code that works on an image from one kind
   A program that must refuse such files checks `is_whole`.
 - **Readers are as lenient as browsers**, and more so than some other crates. A GIF with an extension of an unknown kind,
   or a frame that sticks out of the picture, has lost nothing and is whole. Damage that still makes as many pixels as
-  there should be can't be told, unless the format has checksums.
+  there should be can't be told, unless the format has checksums. A KTX2's Zstandard data can have some, which aren't
+  checked.
 - **Nothing is allocated because a header asks for it.** A file has to be long enough to fill most of what it claims.
   `Loader::max_bytes` (2 GiB unless changed) limits the rest, which matters for animations: a small file can have
   many whole frames.

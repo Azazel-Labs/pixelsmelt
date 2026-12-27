@@ -64,7 +64,8 @@ image-webp = { version = "0.2.5", optional = true }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
 # What `png` has too, so KTX 2's zlib brings no code of its own.
 fdeflate = { version = "0.3.7", optional = true }
-ruzstd = { version = "0.9.1", optional = true }
+# Without `hash`, which works out a frame's checksum and leaves comparing it to the caller.
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"], optional = true }
 
 [dev-dependencies]
 # Independent decoders and encoders that the readers are checked against.
