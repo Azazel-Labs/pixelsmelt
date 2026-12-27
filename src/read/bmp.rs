@@ -125,12 +125,9 @@ pub(super) fn dib(b: &[u8], at: Option<usize>) -> Result<Plan<'_>> {
         let need = w * h * format.unit_bytes();
         let row = (w * bits as usize).div_ceil(32) * 4;
         let runs = matches!(coded, Coded::Runs(..));
-        // Two bytes make 255 pixels, or skip over many more.
-        can_make(
-            if runs { need } else { row * h },
-            data.len(),
-            if runs { 1024 } else { 2 },
-        )?;
+        // Two bytes make 255 pixels, or skip over many more. Without runs it's by the pixels that come out, as 8 of them
+        // may be in one byte, and at least half of them have to be there.
+        can_make(need, data.len(), if runs { 1024 } else { 64 / bits as usize })?;
         let mut whole = runs || data.len() >= row * h;
         ensure!(!data.is_empty(), Truncated, "the file is cut short");
         let mut out = Vec::with_capacity(need);
@@ -392,6 +389,11 @@ mod tests {
         assert!(!image.is_whole());
         assert_eq!(image.data(), [0, 0, 255, 0, 0, 0]);
         assert!(crate::read(&bmp(40, (16000, 16000), 24, 0, &[], &[1; 100]), "").is_err());
+        // At 8 pixels a byte this packs into 4 MB, but what comes out doesn't.
+        assert!(crate::read(&bmp(40, (16000, 2000), 1, 0, &[0; 8], &[0xAA; 8]), "").is_err());
+        // Half of one is enough.
+        let half = read(&bmp(40, (16000, 4000), 1, 0, &[0; 8], &vec![0xAA; 4_000_000]));
+        assert!(!half.is_whole());
         assert!(crate::read(&bmp(40, (16000, 16000), 8, 1, &[0; 8], &[0, 2, 255, 255, 1, 0]), "").is_err());
     }
 }

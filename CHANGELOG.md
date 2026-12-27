@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A few bytes that claim to be a large bitmap, TIFF or Photoshop file of less than 8 bits a pixel are refused before any
+  room is made for it. Up to eight times too much was allowed.
+
 ## 0.1.3
 
 - TGA files of long runs are read faster, most kinds of block are decompressed 5 to 20% faster, and pictures stored on

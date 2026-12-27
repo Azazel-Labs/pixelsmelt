@@ -85,7 +85,9 @@ pub(super) fn plan(b: &[u8], _: Options) -> Result<Plan<'_>> {
         let used = base + usize::from(alpha);
         let row = (w * usize::from(depth)).div_ceil(8);
         let need = row * h * used;
-        can_make(need, b.len().saturating_sub(at), 128)?;
+        // A byte of 1-bit gray makes 8 of what comes out.
+        let spread = if depth == 1 { 8 } else { 1 };
+        can_make(need * spread, b.len().saturating_sub(at), 128 * spread)?;
         let mut planes = Vec::with_capacity(need);
         let mut whole = true;
         if compression == 0 {
@@ -326,5 +328,7 @@ mod tests {
         );
         assert!(crate::read(&psd((3, 1, 1), (8, 9), &[], 0, 0, &[0; 12]), "").is_err());
         assert!(crate::read(&psd((3, 16000, 16000), (8, 3), &[], 0, 0, &[0; 100]), "").is_err());
+        // At 8 pixels a byte this packs into 4 MB, but what comes out doesn't.
+        assert!(crate::read(&psd((1, 16000, 2000), (1, 0), &[], 0, 0, &[0; 100]), "").is_err());
     }
 }

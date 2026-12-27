@@ -253,8 +253,10 @@ fn gather(file: File<'_>, l: &Layout, w: usize, h: usize, bytes: usize) -> Resul
     let (planes, each) = if l.apart { (l.samples, 1) } else { (1, l.samples) };
     let row = (cw * each * l.bits).div_ceil(8);
     let cell = row * ch;
-    // Of LZW, which makes the most.
-    can_make(cell.max(row.saturating_mul(h) * planes), file.b.len(), 4096)?;
+    // Of LZW, which makes the most. Each byte of samples smaller than one makes several.
+    let spread = 8 / l.bits.min(8);
+    let packed = cell.max(row.saturating_mul(h) * planes);
+    can_make(packed.saturating_mul(spread), file.b.len(), 4096 * spread)?;
     let pixel = l.samples * bytes;
     let mut out = vec![0; w * h * pixel];
     let mut piece = Vec::new();
@@ -615,5 +617,8 @@ mod tests {
             )
             .is_err()
         );
+        // At 8 pixels a byte this packs into 4 MB, but what comes out doesn't.
+        let packed = tiff(false, &[(tags(16000, 2000, &[1], 0, 1), vec![vec![0; 100]])]);
+        assert!(crate::read(&packed, "").is_err());
     }
 }
