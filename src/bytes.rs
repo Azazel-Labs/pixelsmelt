@@ -1,8 +1,25 @@
 //! Reading numbers out of files, and the rules every reader follows for files that are cut short.
 #![allow(dead_code, reason = "which of these are used depends on the features")]
 
+use std::sync::Arc;
+
 use crate::Error;
 use crate::error::{Result, bail};
+
+/// A file's bytes, lent or shared: one type for decoders that are built anew for each kind of input they're given.
+pub(crate) enum Bytes<'a> {
+    Lent(&'a [u8]),
+    Shared(Arc<[u8]>),
+}
+
+impl AsRef<[u8]> for Bytes<'_> {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Lent(b) => b,
+            Self::Shared(b) => b,
+        }
+    }
+}
 
 /// Bytes an image may claim over nearly no data: little enough that it's no use as an attack.
 pub(crate) const FREE: usize = 1 << 22;

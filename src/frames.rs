@@ -15,7 +15,7 @@ use crate::{Image, Info};
 ///
 /// For a GIF that's all it holds, but for the part of the picture that a frame says to put back after it. A WebP's
 /// decoder has a picture of its own as well, a PNG's the pixels of one frame, and pictures that have to be turned
-/// upright are held as they're stored too. The other kinds with frames (DDS, KTX2 and VTF textures) are read whole.
+/// upright are held as they're stored too. The other kinds with frames (KTX2 and VTF textures) are read whole.
 pub struct Frames {
     /// Of all of it.
     info: Info,

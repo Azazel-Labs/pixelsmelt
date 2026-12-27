@@ -53,7 +53,7 @@ starts from the last frame that covers everything.
 
 `max_bytes` is for one picture here, so animations can be played that `read` and `probe` refuse. The first frame can be
 an error, where `read` gives one, and a file damaged later repeats its last good frame. A still image is one frame.
-Textures with frames (DDS, KTX2 and VTF) are read whole.
+Textures with frames (KTX2 and VTF) are read whole.
 
 ## Changing it
 

@@ -7,13 +7,13 @@ use std::sync::Arc;
 use image_webp::{DecodingError, LoopCount, WebPDecoder};
 
 use super::{Reel, delay};
-use crate::bytes::size;
+use crate::bytes::{Bytes, size};
 use crate::error::Result;
 use crate::load::{Options, Pixels, Plan};
 use crate::{Animation, Color, Error, ErrorKind, Format, Info, Shape};
 
 pub(super) fn plan(b: &[u8], options: Options) -> Result<Plan<'_>> {
-    let mut decoder = open(b, options)?;
+    let mut decoder = open(Bytes::Lent(b), options)?;
     let (w, h) = decoder.dimensions();
     let mut shape = Shape::flat(w, h);
     let animated = decoder.is_animated();
@@ -75,7 +75,7 @@ pub(super) fn plan(b: &[u8], options: Options) -> Result<Plan<'_>> {
     }))
 }
 
-fn open<B: AsRef<[u8]>>(b: B, options: Options) -> Result<WebPDecoder<Cursor<B>>> {
+fn open(b: Bytes<'_>, options: Options) -> Result<WebPDecoder<Cursor<Bytes<'_>>>> {
     let mut decoder = WebPDecoder::new(Cursor::new(b)).map_err(error)?;
     decoder.set_memory_limit(size(options.max_bytes));
     Ok(decoder)
@@ -83,7 +83,7 @@ fn open<B: AsRef<[u8]>>(b: B, options: Options) -> Result<WebPDecoder<Cursor<B>>
 
 /// The frames of a file, one after another. The decoder has a canvas of its own that they're drawn on.
 struct Film {
-    decoder: WebPDecoder<Cursor<Arc<[u8]>>>,
+    decoder: WebPDecoder<Cursor<Bytes<'static>>>,
     /// Whether there has been a frame, and whether there'll be no more.
     begun: bool,
     ended: bool,
@@ -91,7 +91,7 @@ struct Film {
 
 pub(super) fn reel(bytes: Arc<[u8]>, options: Options) -> Result<Box<dyn Reel>> {
     Ok(Box::new(Film {
-        decoder: open(bytes, options)?,
+        decoder: open(Bytes::Shared(bytes), options)?,
         begun: false,
         ended: false,
     }))

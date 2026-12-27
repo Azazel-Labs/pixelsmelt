@@ -2,7 +2,7 @@
 //!
 //! The crate gives an animation's frames as the file has them; they're drawn whole here.
 
-use std::io::{BufRead, Cursor, Seek};
+use std::io::Cursor;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use png::{BitDepth, BlendOp, ColorType, Decoder, DecodingError, DisposeOp, Reade
 
 use super::compose::{After, Canvas, One, Rect};
 use super::{Reel, delay};
-use crate::bytes::{be16_to_native, can_make, size};
+use crate::bytes::{Bytes, be16_to_native, can_make, size};
 use crate::error::Result;
 use crate::load::{Options, Pixels, Plan};
 use crate::{Animation, Channels, Color, Error, ErrorKind, Format, Info, Primaries, Sample, Shape, Transfer};
@@ -24,7 +24,7 @@ struct Timing {
 }
 
 pub(super) fn plan(b: &[u8], options: Options) -> Result<Plan<'_>> {
-    let reader = open(b, options)?;
+    let reader = open(Bytes::Lent(b), options)?;
     let head = reader.info();
     let (color, sample) = kind_of(&reader);
     let mut channels = match color {
@@ -73,7 +73,10 @@ pub(super) fn plan(b: &[u8], options: Options) -> Result<Plan<'_>> {
     }))
 }
 
-fn open<B: AsRef<[u8]>>(b: B, options: Options) -> Result<Reader<Cursor<B>>> {
+/// The decoder, over a file.
+type File<'a> = Reader<Cursor<Bytes<'a>>>;
+
+fn open(b: Bytes<'_>, options: Options) -> Result<File<'_>> {
     let mut decoder = Decoder::new(Cursor::new(b));
     // Gray of less than 8 bits, palettes and the color that stands for clear all become 8-bit channels.
     decoder.set_transformations(Transformations::EXPAND);
@@ -84,7 +87,7 @@ fn open<B: AsRef<[u8]>>(b: B, options: Options) -> Result<Reader<Cursor<B>>> {
 }
 
 /// What a reader's pixels are.
-fn kind_of<R: BufRead + Seek>(reader: &Reader<R>) -> (ColorType, Sample) {
+fn kind_of(reader: &File<'_>) -> (ColorType, Sample) {
     let (color, depth) = reader.output_color_type();
     let sample = if depth == BitDepth::Sixteen {
         Sample::U16
@@ -95,7 +98,7 @@ fn kind_of<R: BufRead + Seek>(reader: &Reader<R>) -> (ColorType, Sample) {
 }
 
 /// Refuses a file of `len` bytes that's too short for the picture it claims.
-fn check<R: BufRead + Seek>(reader: &Reader<R>, len: usize) -> Result<()> {
+fn check(reader: &File<'_>, len: usize) -> Result<()> {
     let head = reader.info();
     // The bytes the file must hold, which deflate makes at most 1032 of from each.
     let stored = size(u64::from(head.height)).saturating_mul(head.raw_row_length());
@@ -196,7 +199,7 @@ fn color_of(head: &png::Info<'_>) -> Color {
     color
 }
 
-fn still(mut reader: Reader<Cursor<&[u8]>>, want: &Shape, format: Format) -> Result<Pixels> {
+fn still(mut reader: File<'_>, want: &Shape, format: Format) -> Result<Pixels> {
     let mut data = vec![0; size(want.bytes(format))];
     // Rows read before anything went wrong are kept.
     let whole = match reader.next_frame(&mut data) {
@@ -211,7 +214,7 @@ fn still(mut reader: Reader<Cursor<&[u8]>>, want: &Shape, format: Format) -> Res
     Ok(Pixels { data, whole })
 }
 
-fn frames(reader: Reader<Cursor<&[u8]>>, want: &Shape, default_is_first: bool) -> Result<Pixels> {
+fn frames(reader: File<'_>, want: &Shape, default_is_first: bool) -> Result<Pixels> {
     let (w, h) = (want.width as usize, want.height as usize);
     let mut pen = Pen::new(reader, default_is_first)?;
     let to = 4 * pen.sample.bytes();
@@ -239,8 +242,8 @@ struct Read {
 }
 
 /// Reads an animation's frames and draws them.
-struct Pen<R: BufRead + Seek> {
-    reader: Reader<R>,
+struct Pen<'a> {
+    reader: File<'a>,
     color: ColorType,
     sample: Sample,
     /// The frame's own pixels.
@@ -248,8 +251,8 @@ struct Pen<R: BufRead + Seek> {
     over: bool,
 }
 
-impl<R: BufRead + Seek> Pen<R> {
-    fn new(mut reader: Reader<R>, default_is_first: bool) -> Result<Self> {
+impl<'a> Pen<'a> {
+    fn new(mut reader: File<'a>, default_is_first: bool) -> Result<Self> {
         let (color, sample) = kind_of(&reader);
         let len = reader
             .output_buffer_size()
@@ -340,7 +343,7 @@ struct Film {
     bytes: Arc<[u8]>,
     options: Options,
     default_is_first: bool,
-    pen: Pen<Cursor<Arc<[u8]>>>,
+    pen: Pen<'static>,
     one: One,
     /// Whether there has been a frame, and whether there'll be no more.
     begun: bool,
@@ -348,7 +351,7 @@ struct Film {
 }
 
 pub(super) fn reel(bytes: Arc<[u8]>, options: Options) -> Result<Box<dyn Reel>> {
-    let reader = open(Arc::clone(&bytes), options)?;
+    let reader = open(Bytes::Shared(Arc::clone(&bytes)), options)?;
     check(&reader, bytes.len())?;
     let width = reader.info().width as usize;
     let default_is_first = read_timing(&bytes).default_is_first;
@@ -380,7 +383,7 @@ impl Reel for Film {
     }
 
     fn jump(&mut self, _: u32) -> Result<()> {
-        let reader = open(Arc::clone(&self.bytes), self.options)?;
+        let reader = open(Bytes::Shared(Arc::clone(&self.bytes)), self.options)?;
         self.pen = Pen::new(reader, self.default_is_first)?;
         self.one.forget();
         (self.begun, self.ended) = (false, false);
