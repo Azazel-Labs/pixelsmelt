@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- TGA files of long runs are read faster.
+
 ## 0.1.2
 
 - `Info::cut_from` says what the file has when `Loader::keep` left some of it out, so the first frame of an animation

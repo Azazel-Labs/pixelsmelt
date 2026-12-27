@@ -119,7 +119,12 @@ fn unpack(data: &[u8], size: usize, need: usize) -> Vec<u8> {
         let n = (usize::from(head & 0x7F) + 1).min((need - out.len()) / size);
         if head & 0x80 != 0 {
             let Some(p) = rest.split_off(..size) else { break };
-            (0..n).for_each(|_| out.extend_from_slice(p));
+            // The pixel, then what's there of the run again, until it's as long as it should be.
+            let (at, end) = (out.len(), out.len() + n * size);
+            out.extend_from_slice(&p[..size.min(end - at)]);
+            while out.len() < end {
+                out.extend_from_within(at..(end - out.len() + at).min(out.len()));
+            }
         } else {
             let take = (n * size).min(rest.len());
             out.extend_from_slice(rest.split_off(..take).unwrap_or_default());
