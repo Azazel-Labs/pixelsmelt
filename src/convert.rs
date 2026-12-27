@@ -310,6 +310,7 @@ impl Image {
         };
         let opaque = !image.info.has_alpha();
         image.data = match sample {
+            Sample::U8 if channels == Channels::Rgba => image.data,
             Sample::U8 => rgba8(channels, &image.data),
             _ => {
                 let light = sample.is_float() && image.info.color.transfer == Transfer::Linear;

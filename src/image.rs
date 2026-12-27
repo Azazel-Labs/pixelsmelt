@@ -18,6 +18,9 @@ pub struct Info {
     pub format: Format,
     /// How much of it there is: size, mipmaps, frames, layers, faces.
     pub shape: Shape,
+    /// What the file has, when [`Loader::keep`](crate::Loader::keep) left some of it out: the first frame of an
+    /// animation says here how many there are. `None` when all of it is here.
+    pub cut_from: Option<Shape>,
     /// How the file held the pixels, for people to read: "8-bit palette", "BGR565", "BC7, Zstandard".
     pub stored: Cow<'static, str>,
     /// What its alpha means.
@@ -233,6 +236,7 @@ impl Info {
             kind: None,
             format,
             shape,
+            cut_from: None,
             stored: Cow::Owned(format.to_string()),
             alpha: if format.has_alpha() {
                 Alpha::Straight

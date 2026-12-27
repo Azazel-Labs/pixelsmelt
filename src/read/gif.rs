@@ -426,6 +426,7 @@ mod tests {
         assert_eq!(a.delays, [ms(50), ms(100), ms(3000)]);
         assert_eq!(a.plays.unwrap().get(), 3);
         let first = Loader::new().keep(Keep::FIRST).read(&three(), "").unwrap();
+        assert_eq!(first.info().cut_from.map(|s| s.frames), Some(3));
         assert_eq!(first.shape(), Shape::flat(3, 1));
         assert!(first.is_whole() && first.info().animation.is_none());
         assert_eq!(first.data(), &image.data()[..12]);

@@ -8,6 +8,7 @@ bytes. The name only matters for TGA and `.cube`, which don't say. `probe` gives
 `Loader` has the settings:
 
 - `keep(Keep::FIRST)`: only the first frame, layer and face at the largest level, or any choice of those.
+  `info.cut_from` then says what all of the file has.
 - `max_bytes(n)`: refuse images whose pixels take more.
 - `page(n)`: which page of a TIFF, or size of an icon.
 - `kind(k)`: read as this kind, whatever it looks like.

@@ -14,7 +14,44 @@ mod tables;
 
 pub(crate) use bc7::MODES;
 
-use crate::Block;
+use crate::error::{Result, ensure};
+use crate::{Block, Format};
+
+impl Block {
+    /// Decompresses one picture's blocks into memory of the caller's, as pixels of [`plain`](Self::plain)'s format, in
+    /// rows from the top with no padding. It's [`Image::decompress`](crate::Image::decompress) for a program that
+    /// keeps the blocks itself, and allocates nothing but for PVRTC.
+    ///
+    /// ```
+    /// use pixelsmelt::Block;
+    ///
+    /// // Four pixels across and two down, all of them red.
+    /// let mut out = [0; 4 * 2 * 4];
+    /// Block::Bc1.decompress(4, 2, &[0, 0xF8, 0, 0, 0, 0, 0, 0], &mut out)?;
+    /// assert_eq!(out[..4], [255, 0, 0, 255]);
+    /// # Ok::<(), pixelsmelt::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Invalid`](crate::ErrorKind::Invalid) unless `blocks` and `out` are exactly as long as that size takes.
+    pub fn decompress(self, width: u32, height: u32, blocks: &[u8], out: &mut [u8]) -> Result<()> {
+        let (channels, sample) = self.plain();
+        for (what, format, have) in [
+            ("blocks", Format::Block(self), blocks.len()),
+            ("pixels", Format::Plain(channels, sample), out.len()),
+        ] {
+            let need = format.bytes(width, height, 1);
+            ensure!(
+                have as u64 == need && need > 0,
+                Invalid,
+                "{have} bytes of {what} for {width} by {height} of {self}, which take {need}"
+            );
+        }
+        decompress(self, width, height, blocks, out);
+        Ok(())
+    }
+}
 
 /// The pixels of one slice of `width` by `height`, out of its blocks, as [`Block::plain`]'s format.
 ///

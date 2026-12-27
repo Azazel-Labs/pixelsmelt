@@ -230,6 +230,7 @@ impl Loader {
             s.height
         );
         info.shape = self.keep.trim(s);
+        info.cut_from = (info.shape != s).then_some(s);
         if info.shape.frames < 2 {
             info.animation = None;
         }
@@ -250,7 +251,9 @@ impl Loader {
         let turned = info.orientation > 1;
         info.upright = !turned || self.upright && !info.format.is_block();
         if turned && info.upright && info.orientation > 4 {
-            std::mem::swap(&mut info.shape.width, &mut info.shape.height);
+            for s in std::iter::once(&mut info.shape).chain(&mut info.cut_from) {
+                std::mem::swap(&mut s.width, &mut s.height);
+            }
         }
         info
     }
