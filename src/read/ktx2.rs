@@ -350,7 +350,7 @@ mod tests {
     fn zlib_levels_must_be_whole_and_the_right_size() {
         // Flat enough to be a long run, and with a stretch that isn't one.
         let pixels: Vec<u8> = (0..64 * 64 * 4)
-            .map(|i| if i < 9000 { 7 } else { (i * i >> 7) as u8 })
+            .map(|i| if i < 9000 { 7 } else { (i * i / 128) as u8 })
             .collect();
         let image = Image::flat(Format::RGBA8, 64, 64, pixels.clone()).unwrap();
         let plain = image.to_ktx2().unwrap();

@@ -109,54 +109,72 @@ fn luma([r, g, b, _]: Mid) -> f32 {
     if gray { r } else { 0.2126 * r + 0.7152 * g + 0.0722 * b }
 }
 
+/// The numbers of a run of pixels, before they're put where a [`Mid`] has them or after.
+///
+/// Going through these makes a loop for each kind of number and one for each set of channels, instead of one for every
+/// pair of the two. They're as quick and a fifth of the code.
+type Numbers = [[f32; RUN]; 4];
+
 /// Pixels of a format, as many as `to` has room for.
-fn load(channels: Channels, sample: Sample, from: &[u8], to: &mut [Mid]) {
-    // The numbers go where the pixels will, close together, and are then moved apart from the last on.
-    let n = channels.count();
-    let numbers = &mut to.as_flattened_mut()[..from.len() / sample.bytes()];
+fn load(channels: Channels, sample: Sample, from: &[u8], to: &mut [Mid], numbers: &mut Numbers) {
+    let rgba = channels == Channels::Rgba;
+    let v = if rgba {
+        to.as_flattened_mut()
+    } else {
+        &mut numbers.as_flattened_mut()[..to.len() * channels.count()]
+    };
     match sample {
-        Sample::U8 => get::<1, U8>(from, numbers),
-        Sample::U16 => get::<2, U16>(from, numbers),
-        Sample::S8 => get::<1, S8>(from, numbers),
-        Sample::S16 => get::<2, S16>(from, numbers),
-        Sample::F16 => get::<2, F16>(from, numbers),
-        Sample::F32 => get::<4, F32>(from, numbers),
+        Sample::U8 => get::<1, U8>(from, v),
+        Sample::U16 => get::<2, U16>(from, v),
+        Sample::S8 => get::<1, S8>(from, v),
+        Sample::S16 => get::<2, S16>(from, v),
+        Sample::F16 => get::<2, F16>(from, v),
+        Sample::F32 => get::<4, F32>(from, v),
     }
-    if n == 4 {
-        return;
-    }
-    for i in (0..numbers.len() / n).rev() {
-        let v = &to.as_flattened()[i * n..][..n];
-        to[i] = match *v {
-            [r, g, b] => [r, g, b, 1.0],
-            [r, g] if channels == Channels::Rg => [r, g, 0.0, 1.0],
-            [v, a] => [v, v, v, a],
-            _ => [v[0], v[0], v[0], 1.0],
-        };
+    let v = numbers.as_flattened();
+    match channels {
+        Channels::Gray => spread(v, to, |[v]| [v, v, v, 1.0]),
+        Channels::GrayAlpha => spread(v, to, |[v, a]| [v, v, v, a]),
+        Channels::Rg => spread(v, to, |[r, g]| [r, g, 0.0, 1.0]),
+        Channels::Rgb => spread(v, to, |[r, g, b]| [r, g, b, 1.0]),
+        Channels::Rgba => {}
     }
 }
 
-/// Pixels as a format has them. It leaves nothing worth keeping in `from`.
-fn store(channels: Channels, sample: Sample, from: &mut [Mid], to: &mut [u8]) {
-    let n = channels.count();
-    if n < 4 {
-        for i in 0..from.len() {
-            let m = from[i];
-            let v = match channels {
-                Channels::Gray | Channels::GrayAlpha => [luma(m), m[3], 0.0],
-                _ => [m[0], m[1], m[2]],
-            };
-            from.as_flattened_mut()[i * n..][..n].copy_from_slice(&v[..n]);
-        }
+fn spread<const N: usize>(from: &[f32], to: &mut [Mid], pixel: impl Fn([f32; N]) -> Mid) {
+    for (o, v) in to.iter_mut().zip(from.as_chunks().0) {
+        *o = pixel(*v);
     }
-    let numbers = &from.as_flattened()[..to.len() / sample.bytes()];
+}
+
+/// Pixels as a format has them.
+fn store(channels: Channels, sample: Sample, from: &[Mid], to: &mut [u8], numbers: &mut Numbers) {
+    let v = numbers.as_flattened_mut();
+    match channels {
+        Channels::Gray => gather(from, v, |m| [luma(m)]),
+        Channels::GrayAlpha => gather(from, v, |m| [luma(m), m[3]]),
+        Channels::Rg => gather(from, v, |[r, g, ..]| [r, g]),
+        Channels::Rgb => gather(from, v, |[r, g, b, _]| [r, g, b]),
+        Channels::Rgba => {}
+    }
+    let v = if channels == Channels::Rgba {
+        from.as_flattened()
+    } else {
+        v
+    };
     match sample {
-        Sample::U8 => put::<1, U8>(numbers, to),
-        Sample::U16 => put::<2, U16>(numbers, to),
-        Sample::S8 => put::<1, S8>(numbers, to),
-        Sample::S16 => put::<2, S16>(numbers, to),
-        Sample::F16 => put::<2, F16>(numbers, to),
-        Sample::F32 => put::<4, F32>(numbers, to),
+        Sample::U8 => put::<1, U8>(v, to),
+        Sample::U16 => put::<2, U16>(v, to),
+        Sample::S8 => put::<1, S8>(v, to),
+        Sample::S16 => put::<2, S16>(v, to),
+        Sample::F16 => put::<2, F16>(v, to),
+        Sample::F32 => put::<4, F32>(v, to),
+    }
+}
+
+fn gather<const N: usize>(from: &[Mid], to: &mut [f32], numbers: impl Fn(Mid) -> [f32; N]) {
+    for (o, m) in to.as_chunks_mut().0.iter_mut().zip(from) {
+        *o = numbers(*m);
     }
 }
 
@@ -170,11 +188,12 @@ fn plain(
     let (from, to) = (fc.count() * fs.bytes(), tc.count() * ts.bytes());
     let mut out = vec![0; data.len() / from * to];
     let mut mid = [[0.0; 4]; RUN];
+    let mut numbers = [[0.0; RUN]; 4];
     for (a, b) in data.chunks(RUN * from).zip(out.chunks_mut(RUN * to)) {
         let mid = &mut mid[..a.len() / from];
-        load(fc, fs, a, mid);
+        load(fc, fs, a, mid, &mut numbers);
         change(mid);
-        store(tc, ts, mid, b);
+        store(tc, ts, mid, b, &mut numbers);
     }
     out
 }
@@ -469,9 +488,10 @@ fn alpha_used(channels: Channels, sample: Sample, data: &[u8]) -> Transparency {
         return most;
     }
     let mut mid = [[0.0; 4]; RUN];
+    let mut numbers = [[0.0; RUN]; 4];
     for run in data.chunks(RUN * n * sample.bytes()) {
         let mid = &mut mid[..run.len() / (n * sample.bytes())];
-        load(channels, sample, run, mid);
+        load(channels, sample, run, mid, &mut numbers);
         for p in mid {
             if p[3] <= 0.0 {
                 most = Transparency::Cutout;
