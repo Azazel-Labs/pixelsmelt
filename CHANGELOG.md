@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
-- TGA files of long runs are read faster.
+- TGA files of long runs are read faster, most kinds of block are decompressed 5 to 20% faster, and pictures stored on
+  their side are turned about twice as fast.
 - A program that has pixelsmelt is about 130 KB smaller with the same features. Nothing it reads has changed.
 - An error from inside a PNG or a WebP has what went wrong in its message, as before, but no longer as its `source`.
 
