@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- A GIF with no table of colors is a clear picture, as in browsers. It was refused, and the smallest clear GIFs that web
+  pages use are made that way.
+
 ## 0.1.5
 
 - `frames` and `Loader::frames` read an animation a frame at a time. A GIF of a thousand frames takes the memory of one

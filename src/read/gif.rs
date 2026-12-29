@@ -20,7 +20,7 @@ struct Frame {
     top: usize,
     width: usize,
     height: usize,
-    /// Where its color table is in the file, or the one all frames share.
+    /// Where its color table is in the file, or the one all frames share; empty with neither.
     colors: Range<usize>,
     clear: Option<u8>,
     laced: bool,
@@ -119,9 +119,8 @@ fn read(b: &[u8]) -> Result<File> {
             let (left, top, w, h) = (r.u16()?, r.u16()?, r.u16()?, r.u16()?);
             let flags = r.u8()?;
             let own = r.colors(flags)?.map(|n| at(&r) - n..at(&r));
-            let Some(colors) = own.or_else(|| shared.clone()) else {
-                bail!(Corrupt, "a frame with no colors");
-            };
+            // One with no table at all draws nothing, as in browsers: the smallest clear GIFs are made that way.
+            let colors = own.or_else(|| shared.clone()).unwrap_or_default();
             let bits = u32::from(r.u8()?);
             let start = at(&r);
             // A frame that's cut short is still a frame.
@@ -226,6 +225,9 @@ impl Pen {
         let need = f.width * f.height;
         let made = unpack::<false>(codes, f.bits, need, words, dots);
         let whole = made == need;
+        if f.colors.is_empty() {
+            return whole;
+        }
 
         let mut colors = [[0, 0, 0, 255]; 256];
         for (c, t) in colors.iter_mut().zip(b[f.colors.clone()].as_chunks::<3>().0) {
@@ -307,7 +309,7 @@ impl Reel for Film {
         };
         let alone = |i: usize| {
             // It covers everything and stays, or all there was before it is cleared.
-            let covers = |f: &Frame| f.clear.is_none() && f.after != After::Restore && all(f);
+            let covers = |f: &Frame| f.clear.is_none() && !f.colors.is_empty() && f.after != After::Restore && all(f);
             i == 0 || covers(&frames[i]) || frames[i - 1].after == After::Clear && all(&frames[i - 1])
         };
         (0..=n as usize).rev().find(|&i| alone(i)).unwrap_or(0) as u32
@@ -524,6 +526,18 @@ mod tests {
         assert_eq!(first.shape(), Shape::flat(3, 1));
         assert!(first.is_whole() && first.info().animation.is_none());
         assert_eq!(first.data(), &image.data()[..12]);
+    }
+
+    /// The smallest clear GIF there is, which web pages have by the thousand: it has no table of colors.
+    #[test]
+    fn a_frame_without_colors_is_clear() {
+        let dot = b"GIF89a\x01\0\x01\0\0\0\0\x21\xF9\x04\x01\x0A\0\x01\0,\0\0\0\0\x01\0\x01\0\0\x02\x02L\x01\0;";
+        let image = read(dot).unwrap();
+        assert_eq!((image.data(), image.is_whole()), (&[0; 4][..], true));
+        // With no clear color either.
+        let mut bare = header(1, 1);
+        bare.extend(&dot[21..]);
+        assert_eq!(read(&bare).unwrap().data(), [0; 4]);
     }
 
     #[test]
